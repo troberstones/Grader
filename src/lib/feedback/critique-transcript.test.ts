@@ -18,6 +18,7 @@ import {
   speakerStats,
   spanRange,
   splitSpanAt,
+  transcriptionPrompt,
 } from "./critique-transcript";
 
 const roster = [
@@ -265,5 +266,68 @@ describe("drafting", () => {
     expect(cleanDraft('```json\n{"feedback": "Tone down the grout."}\n```')).toBe("Tone down the grout.");
     expect(cleanDraft("[STUDENT]'s bricks work; like [CLASSMATE], vary them.")).toBe("your bricks work; like a classmate, vary them.");
     expect(cleanDraft("NO FEEDBACK.")).toBe("");
+  });
+});
+
+describe("word timings from grader's own worker", () => {
+  const w = (word: string, start: number, end: number, speaker: string) => ({ word, start, end, speaker });
+  const t = parseTranscript(
+    JSON.stringify({
+      segments: [
+        {
+          speaker: "SPEAKER_00",
+          start: 10,
+          end: 20,
+          // Whisper put the student's reply in the instructor's segment.
+          text: "Nice job on the wood. Thanks, it took forever.",
+          words: [
+            w("Nice", 10, 10.2, "SPEAKER_00"),
+            w("job", 10.2, 10.4, "SPEAKER_00"),
+            w("on", 10.4, 10.5, "SPEAKER_00"),
+            w("the", 10.5, 10.6, "SPEAKER_00"),
+            w("wood.", 10.6, 11, "SPEAKER_00"),
+            w("Thanks,", 17, 17.3, "SPEAKER_03"),
+            w("it", 17.3, 17.4, "SPEAKER_03"),
+            w("took", 17.4, 17.6, "SPEAKER_03"),
+            w("forever.", 17.6, 18, "SPEAKER_03"),
+          ],
+        },
+      ],
+    }),
+  );
+
+  it("times each sentence from its words, not by its share of the segment", () => {
+    expect(t.sentences.map((s) => [s.start, s.end])).toEqual([
+      [10, 11],
+      [17, 18],
+    ]);
+  });
+
+  it("gives each sentence the voice that said most of it", () => {
+    expect(t.sentences.map((s) => s.speaker)).toEqual(["SPEAKER_00", "SPEAKER_03"]);
+  });
+
+  it("falls back to proportional timing when the words don't line up with the text", () => {
+    const off = parseTranscript(
+      JSON.stringify({ segments: [{ speaker: "A", start: 0, end: 10, text: "One two. Six ten.", words: [w("One", 0, 1, "B")] }] }),
+    );
+    expect(off.sentences.map((s) => [s.start, s.speaker])).toEqual([
+      [0, "A"],
+      [5, "A"],
+    ]);
+  });
+});
+
+describe("transcriptionPrompt", () => {
+  it("lists first names, once each, then course terms", () => {
+    expect(transcriptionPrompt(roster, "subsurface scattering\nArnold, Arnold")).toBe(
+      "A class critique of student work. Students: Adriana, Payson, Ethan, Kelly, Mylene. Terms: subsurface scattering, Arnold.",
+    );
+  });
+
+  it("keeps names over terms when the prompt is full, cutting whole items", () => {
+    const p = transcriptionPrompt(roster, "subsurface scattering", 80);
+    expect(p).toBe("A class critique of student work. Students: Adriana, Payson, Ethan, Kelly.");
+    expect(p.length).toBeLessThanOrEqual(80);
   });
 });

@@ -31,8 +31,8 @@ type Row = MatchedSegment & { include: boolean };
 
 /**
  * Turns a critique transcript into per-student written feedback, one of two
- * ways: locally, from AudioTranscriber's .json (CritiqueTranscriptFlow — see
- * docs/critique-audio-grading.md), or by copying a prompt (with the roster
+ * ways: locally, from an uploaded recording or AudioTranscriber's .json
+ * (CritiqueTranscriptFlow — see docs/critique-audio-grading.md), or by copying a prompt (with the roster
  * baked in) into a chat assistant along with the transcript, then pasting or
  * uploading the JSON it returns, confirming the matches, and applying. See
  * src/lib/feedback/comment-ingest.ts.
@@ -140,12 +140,12 @@ export function IngestCommentsDialog({
           <div className="grid gap-3 sm:grid-cols-2">
             <SourceChoice
               icon={<FileAudio className="h-4 w-4" />}
-              title="From a transcript file"
+              title="From a recording or transcript"
               onClick={() => setSource("transcript")}
               disabled={!roster}
             >
-              Choose the .json AudioTranscriber writes. Students are matched here, you confirm who was critiqued when,
-              and feedback is drafted by the local model. Nothing leaves this server.
+              Upload the critique recording (or AudioTranscriber&apos;s .json). It&apos;s transcribed on a BYU
+              machine, you confirm who was critiqued when, and feedback is drafted by the local model.
             </SourceChoice>
             <SourceChoice icon={<Bot className="h-4 w-4" />} title="Via a chat assistant" onClick={() => setSource("assistant")}>
               Copy a prompt with the roster into a chat assistant along with your transcript, and paste back the JSON it

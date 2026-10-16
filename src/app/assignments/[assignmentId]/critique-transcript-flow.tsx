@@ -26,6 +26,7 @@ import {
   type Span,
   type Transcript,
 } from "@/lib/feedback/critique-transcript";
+import { CritiqueRecordings } from "./critique-recordings";
 
 type Step = "file" | "speakers" | "spans" | "drafts";
 /** A span the professor picked a student for by hand is no longer a guess. */
@@ -35,8 +36,9 @@ type Draft = { text: string; source: "model" | "words" | "edited"; drafting: boo
 const speakerLabel = (s: string | null) => (s ? s.replace(/^SPEAKER_/, "Speaker ") : "Unknown");
 
 /**
- * The local path of comment ingest — docs/critique-audio-grading.md, Phase 0.
- * Reads the .json AudioTranscriber writes, has the professor confirm the
+ * The local path of comment ingest — docs/critique-audio-grading.md, Phases
+ * 0 and 1. Takes a transcript (of a recording uploaded here and transcribed
+ * by a worker, or a .json AudioTranscriber wrote), has the professor confirm the
  * instructor's voice and then who was critiqued when (nothing is drafted
  * until every span is settled), drafts each student's feedback with the local
  * model — or falls back to the professor's own words — and saves through
@@ -90,11 +92,11 @@ export function CritiqueTranscriptFlow({
     [],
   );
 
-  async function load(file: File) {
+  function loadText(text: string, name: string) {
     try {
-      const t = parseTranscript(await file.text());
+      const t = parseTranscript(text);
       setTranscript(t);
-      setFileName(file.name);
+      setFileName(name);
       if (t.diarized) {
         setInstructors(new Set([speakerStats(t)[0].speaker]));
         setStep("speakers");
@@ -106,6 +108,10 @@ export function CritiqueTranscriptFlow({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't read that file.");
     }
+  }
+
+  async function load(file: File) {
+    loadText(await file.text(), file.name);
   }
 
   function findStudents() {
@@ -216,13 +222,15 @@ export function CritiqueTranscriptFlow({
           <p>Let students know the critique is being recorded for feedback.</p>
         </section>
 
-        <section className="space-y-2">
-          <p className="text-sm font-medium">Choose the transcript</p>
+        <CritiqueRecordings assignmentId={assignmentId} onUse={loadText} />
+
+        <section className="space-y-2 border-t border-border pt-4">
+          <p className="text-sm font-medium">Or choose a transcript file</p>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Transcribe the recording with AudioTranscriber, with <span className="text-foreground">Identify speakers</span>{" "}
-            on, and choose the <span className="font-mono">.json</span> file it writes next to the{" "}
-            <span className="font-mono">.md</span>. The transcript stays in this browser; only the drafting step
-            sends text to the local model, with names removed.
+            Already transcribed it with AudioTranscriber? Choose the <span className="font-mono">.json</span> file it
+            writes next to the <span className="font-mono">.md</span> (with <span className="text-foreground">Identify
+            speakers</span> on). The file stays in this browser; only the drafting step sends text to the local model,
+            with names removed.
           </p>
           <input
             ref={fileRef}
@@ -235,7 +243,7 @@ export function CritiqueTranscriptFlow({
               if (file) load(file);
             }}
           />
-          <Button size="sm" onClick={() => fileRef.current?.click()}>
+          <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()}>
             <FileAudio className="mr-2 h-3.5 w-3.5" />
             Choose transcript
           </Button>
@@ -470,7 +478,7 @@ export function CritiqueTranscriptFlow({
         {model?.available ? (
           <>
             <Sparkles className="inline h-3.5 w-3.5 mr-1" />
-            Drafting with {model.model} on this server. Names are removed before it sees the critique, and it&apos;s
+            Drafting with {model.model} on {model.where}. Names are removed before it sees the critique, and it&apos;s
             told to use only what you said. Read each draft before adding it.
           </>
         ) : (

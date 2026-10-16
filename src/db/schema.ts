@@ -25,6 +25,11 @@ export const courses = sqliteTable("courses", {
   // Anchor for rebasing assignment due dates when this course is copied — see
   // copyCourse() in src/actions/courses.ts.
   startDate: text("start_date"),
+  // Days to keep critique audio after upload; null = until the course is
+  // archived. See docs/critique-audio-grading.md "Privacy and policy".
+  critiqueAudioRetentionDays: integer("critique_audio_retention_days").default(30),
+  // Course words given to Whisper with the roster's first names.
+  critiqueVocabulary: text("critique_vocabulary"),
   createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
   updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
 });
@@ -448,4 +453,84 @@ export const feedbackLinks = sqliteTable("feedback_links", {
 }, (table) => [
   uniqueIndex("feedback_links_token_idx").on(table.tokenHash),
   index("feedback_links_assignment_idx").on(table.assignmentId, table.studentId),
+]);
+
+// ─── Recorded critiques ─────────────────────────────────────────────────
+// See docs/critique-audio-grading.md and src/lib/inference/queue.ts.
+
+// A machine that runs transcription and model jobs, authenticated by a
+// bearer token of which only the SHA-256 is kept (scripts/inference-worker.mjs
+// issues and revokes them).
+export const inferenceWorkers = sqliteTable("inference_workers", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  capabilities: text("capabilities"), // JSON, see WorkerCapabilities
+  healthy: integer("healthy").notNull().default(0),
+  healthDetail: text("health_detail"),
+  lastSeenAt: text("last_seen_at"),
+  revokedAt: text("revoked_at"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [
+  uniqueIndex("inference_workers_token_idx").on(table.tokenHash),
+  uniqueIndex("inference_workers_name_idx").on(table.name),
+]);
+
+export type CritiqueSessionStatus = "uploading" | "queued" | "transcribing" | "transcribed" | "failed";
+
+// One uploaded critique recording. The deletion date is derived from
+// createdAt and the retention settings (src/lib/inference/retention.ts),
+// never stored.
+export const critiqueSessions = sqliteTable("critique_sessions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  assignmentId: integer("assignment_id").notNull().references(() => assignments.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  audioPath: text("audio_path"), // relative to the app directory
+  audioSize: integer("audio_size"),
+  audioSha256: text("audio_sha256"),
+  duration: real("duration"),
+  status: text("status").$type<CritiqueSessionStatus>().notNull().default("uploading"),
+  error: text("error"),
+  transcriber: text("transcriber"), // JSON: backend, model, device, version
+  // 0: the course's retention applies. 1: audioRetentionDays does (null = until archived).
+  audioRetentionOverride: integer("audio_retention_override").notNull().default(0),
+  audioRetentionDays: integer("audio_retention_days"),
+  audioPurgedAt: text("audio_purged_at"),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [
+  index("critique_sessions_assignment_idx").on(table.assignmentId),
+]);
+
+export const critiqueTranscripts = sqliteTable("critique_transcripts", {
+  sessionId: integer("session_id").primaryKey().references(() => critiqueSessions.id, { onDelete: "cascade" }),
+  data: text("data").notNull(), // AudioTranscriber JSON, with words
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+});
+
+export type InferenceJobKind = "transcribe" | "chat";
+export type InferenceJobStatus = "queued" | "leased" | "done" | "failed" | "cancelled";
+
+export const inferenceJobs = sqliteTable("inference_jobs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  kind: text("kind").$type<InferenceJobKind>().notNull(),
+  requires: text("requires").notNull().default("{}"), // JSON, see JobRequirements
+  payload: text("payload").notNull().default("{}"),
+  status: text("status").$type<InferenceJobStatus>().notNull().default("queued"),
+  critiqueSessionId: integer("critique_session_id").references(() => critiqueSessions.id, { onDelete: "cascade" }),
+  workerId: integer("worker_id").references(() => inferenceWorkers.id, { onDelete: "set null" }),
+  leaseUntil: text("lease_until"),
+  attempts: integer("attempts").notNull().default(0),
+  progress: real("progress"),
+  progressMessage: text("progress_message"),
+  result: text("result"),
+  error: text("error"),
+  runtimeMs: integer("runtime_ms"),
+  startedAt: text("started_at"),
+  finishedAt: text("finished_at"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [
+  index("inference_jobs_status_idx").on(table.status, table.id),
+  index("inference_jobs_session_idx").on(table.critiqueSessionId),
 ]);

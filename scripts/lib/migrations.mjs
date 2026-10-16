@@ -132,6 +132,10 @@ const ARTIFACT_PROBES = {
   "0013_feedback.sql": (db) => tableExists(db, "feedback_sends") && tableExists(db, "feedback_links"),
   "0015_grade_override.sql": (db) =>
     columnExists(db, "grades", "override_letter") && columnExists(db, "grades", "override_reason"),
+  "0016_critique_sessions.sql": (db) =>
+    columnExists(db, "courses", "critique_audio_retention_days") &&
+    tableExists(db, "inference_jobs") &&
+    tableExists(db, "critique_transcripts"),
 };
 
 /**

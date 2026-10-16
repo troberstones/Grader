@@ -35,14 +35,35 @@ export type Transcript = {
 
 const SENTENCE_BREAK = /(?<=[.!?])\s+(?=\S)/;
 
+type Word = { start: number | null; end: number | null; speaker: string | null };
+
 /**
- * Splits each segment on sentence punctuation, giving each piece a share of
- * the segment's time in proportion to its length. Handoffs happen mid-segment
+ * Splits each segment on sentence punctuation. Handoffs happen mid-segment
  * ("…All right, nice job. Okay, Kelly. Hey, Kelly.") and the boundary between
  * two students has to be able to fall between those sentences.
+ *
+ * With word timings (a transcript from grader's own worker), each sentence
+ * takes its time from its words, and its speaker from most of them — Whisper
+ * segments can run across a change of voice. Without them (an older
+ * AudioTranscriber file), each sentence gets a share of the segment's time in
+ * proportion to its length.
  */
-function splitSegment(speaker: string | null, start: number, end: number, text: string): Omit<Sentence, "id">[] {
+function splitSegment(speaker: string | null, start: number, end: number, text: string, words: Word[] | null): Omit<Sentence, "id">[] {
   const parts = text.split(SENTENCE_BREAK).map((p) => p.trim()).filter(Boolean);
+  const counts = parts.map((p) => p.split(/\s+/).length);
+  if (words && counts.reduce((a, b) => a + b, 0) === words.length) {
+    let w = 0;
+    let prevEnd = start;
+    return parts.map((p, i) => {
+      const own = words.slice(w, (w += counts[i]));
+      const starts = own.map((x) => x.start).filter((x): x is number => x !== null);
+      const ends = own.map((x) => x.end).filter((x): x is number => x !== null);
+      const s = starts.length ? Math.min(...starts) : prevEnd;
+      const e = ends.length ? Math.max(...ends) : s;
+      prevEnd = e;
+      return { speaker: majority(own.map((x) => x.speaker)) ?? speaker, start: s, end: e, text: p };
+    });
+  }
   const total = parts.reduce((n, p) => n + p.length, 0) || 1;
   const span = Math.max(0, end - start);
   let t = start;
@@ -53,9 +74,27 @@ function splitSegment(speaker: string | null, start: number, end: number, text: 
   });
 }
 
+function majority(labels: (string | null)[]): string | null {
+  const n = new Map<string, number>();
+  for (const l of labels) if (l) n.set(l, (n.get(l) ?? 0) + 1);
+  let best: string | null = null;
+  for (const [l, c] of n) if (best === null || c > n.get(best)!) best = l;
+  return best;
+}
+
+function readWords(raw: unknown): Word[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  return raw.map((w) => {
+    const o = (w ?? {}) as Record<string, unknown>;
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    return { start: num(o.start), end: num(o.end), speaker: typeof o.speaker === "string" && o.speaker ? o.speaker : null };
+  });
+}
+
 /**
  * Reads AudioTranscriber's JSON (`{ title, duration_seconds, segments: [{
- * speaker?, start, end, text }] }`). Throws with a readable message on
+ * speaker?, start, end, text, words? }] }`), from a file or from grader's own
+ * worker. Throws with a readable message on
  * anything else — including the chat-assistant JSON the other ingest path
  * takes, which is easy to pick by mistake.
  */
@@ -84,7 +123,10 @@ export function parseTranscript(text: string): Transcript {
     if (!body || !Number.isFinite(start) || !Number.isFinite(end)) continue;
     const speaker = typeof o.speaker === "string" && o.speaker.trim() ? o.speaker.trim() : null;
     if (speaker) diarized = true;
-    for (const p of splitSegment(speaker, start, end, body)) sentences.push({ ...p, id: sentences.length });
+    for (const p of splitSegment(speaker, start, end, body, readWords(o.words))) {
+      if (p.speaker) diarized = true;
+      sentences.push({ ...p, id: sentences.length });
+    }
   }
   if (sentences.length === 0) throw new Error("The transcript has no timed text in it.");
   sentences.sort((a, b) => a.start - b.start || a.id - b.id);
@@ -238,6 +280,28 @@ export function rosterNameParts(roster: RosterEntry[]): NamePart[] {
     }
     if (first) out.push({ studentId: r.id, part: "first", value: first });
     if (last) out.push({ studentId: r.id, part: "last", value: last });
+  }
+  return out;
+}
+
+/**
+ * Whisper's `initial_prompt` for a critique: the roster's first names, then
+ * the course vocabulary, so it spells them the way grader will look for them.
+ * Whisper reads only about 224 tokens of prompt, so names go first and the
+ * list is cut, a whole item at a time, at `maxChars`.
+ */
+export function transcriptionPrompt(roster: RosterEntry[], vocabulary: string | null, maxChars = 600): string {
+  const names = [...new Set(rosterNameParts(roster).filter((p) => p.part === "first").map((p) => p.value))];
+  const terms = [...new Set((vocabulary ?? "").split(/[,\n]/).map((t) => t.trim()).filter(Boolean))];
+  let out = "A class critique of student work.";
+  for (const [label, items] of [["Students", names], ["Terms", terms]] as const) {
+    let part = "";
+    for (const item of items) {
+      const next = part ? `${part}, ${item}` : ` ${label}: ${item}`;
+      if (out.length + next.length + 1 > maxChars) break;
+      part = next;
+    }
+    if (part) out += `${part}.`;
   }
   return out;
 }

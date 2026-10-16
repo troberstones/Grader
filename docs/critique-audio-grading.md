@@ -92,11 +92,14 @@ The grader never calls a model server directly. It writes **inference jobs**
 to a table, and workers **pull** them. Whichever mode is in use, the grader
 code is the same:
 
-- `GET /api/inference/jobs/next?caps=…` (long-poll, bearer worker token):
-  the worker says what it can do, and gets the oldest queued job it is able
-  to run, leased to it for N minutes.
-- `POST /api/inference/jobs/:id/result` or `/error`.
-- `POST /api/inference/workers/heartbeat` every 30 s.
+- `POST /api/inference/jobs/lease?wait=25` (long-poll, bearer worker
+  token): the body says what the worker can do, and the answer is the oldest
+  queued job it is able to run, leased to it for 5 minutes (or 204).
+- `GET /api/inference/jobs/:id/audio`: the recording, to the lease holder only.
+- `POST /api/inference/jobs/:id/progress`, which also renews the lease.
+- `POST /api/inference/jobs/:id/result` or `/error` (`retry: true` for
+  failures that aren't the job's fault).
+- `POST /api/inference/heartbeat` every 30 s.
 - If a lease expires without a result, the job goes back in the queue
   (`attempts` is incremented; it fails for good after 3 attempts).
 
@@ -510,8 +513,8 @@ critique_sessions     id, assignment_id → assignments, audio_path, audio_sha25
                       instructor_speakers JSON, vocabulary TEXT, transcriber JSON
                       (model, backend, version), audio_retention_days NULL
                       (per-session override; NULL = use the course's),
-                      audio_purge_at (derived from upload time + retention,
-                      recomputed when either setting changes), audio_purged_at,
+                      audio_purged_at — the purge date is derived from
+                      upload time + retention, never stored (Phase 1),
                       created_by → users, created_at, updated_at
 
 critique_transcripts  session_id → critique_sessions (1:1), words JSON
@@ -576,7 +579,7 @@ the panel goes back to showing evidence only, and says why.
 | Phase | Delivers | Risk it retires |
 |---|---|---|
 | 0 ✓ | Recording protocol on the upload screen. Upload an existing AudioTranscriber `.json` instead of pasting text. Gate 1 timeline. Local segmentation (deterministic, see below) and local drafting replace the chat-assistant paste. Feedback only, into the existing `importFeedback`. | Attribution, privacy of the current flow |
-| 1 | Audio upload, `inference_jobs` + `inference_workers`, `grader_worker.py`, `transcribe()` with word timestamps, purge policy. Co-located worker on the VM first (`setup-linux.sh`, `grader-worker.service`); then point the same worker at the grader from the Mac to prove remote mode works before it's needed. | Operations, retention, losing the GPU |
+| 1 ✓ | Audio upload, `inference_jobs` + `inference_workers`, `grader_worker.py`, `transcribe()` with word timestamps, purge policy. Co-located worker on the VM first (`setup-linux.sh`, `grader-worker.service`); then point the same worker at the grader from the Mac to prove remote mode works before it's needed. (Built; not yet installed on the VM. See below.) | Operations, retention, losing the GPU |
 | 2 | Evidence extraction + quote check + backtest harness. Observations shown in the panel, still no levels. | Hallucination; measures whether critiques carry enough signal at all |
 | 3 | Level judgment in shadow mode | Calibration |
 | 4 | Suggestions shown per criterion, behind the agreement bar | — |
@@ -661,6 +664,110 @@ followed it. Drafting asks for plain text, so it's unaffected. Evidence
 extraction, though, can't assume structured output is enforced. Validate
 every reply against the schema, and test structured output for each model
 as part of the backtest.
+
+## Phase 1: what was built
+
+Built 2026-10-16. **Ingest comments → From a recording or transcript** (was "From a transcript file") now
+starts with "Upload a recording":
+
+1. The professor chooses an audio or video file (up to 2 GB) and how long to
+   keep it. The default is the course's setting, with the deletion date
+   shown. The upload streams to
+   `storage/critique-audio/{assignment}/{session}.ext`, and a transcription
+   job is queued with the roster's first names and the course's vocabulary
+   as Whisper's prompt.
+2. The list of recordings shows each one's state, with live progress from the
+   worker. It shows "Waiting for a worker — none is online right now" when
+   that's true, the date the audio will be deleted, a retention picker,
+   **Delete audio now**, and **Retry** after a failure.
+3. **Use this transcript** loads it into the Phase 0 steps (instructor's
+   voice → Gate 1 → drafts). The `.json` path is still there below it.
+
+The course page has a **Critique recordings** box, for owners and
+instructors, with the retention setting and the vocabulary. Before saving a
+shorter retention, it says how many recordings that will delete.
+
+**Grader side.**
+- Migration `0016_critique_sessions.sql`: the two `courses` columns,
+  `inference_workers`, `inference_jobs`, `critique_sessions` and
+  `critique_transcripts`.
+- The queue is `src/lib/inference/queue.ts`. Capability matching is
+  `capabilities.ts`, which is pure.
+- Worker routes are under `src/app/api/inference/`. The upload is
+  `src/app/api/assignments/[id]/critique-audio`.
+- Session actions are in `src/actions/critique-sessions.ts`.
+- Worker tokens: `npm run worker -- add|list|revoke <name>`.
+- Drafting now goes through the queue too. `CRITIQUE_INFERENCE=direct` keeps
+  Phase 0's direct Ollama call for development. A finished chat job is
+  deleted as soon as it's read.
+
+**Retention.**
+- `scripts/purge-critique-audio.mjs` runs from `grader-critique-purge.timer`
+  at 03:00, before the 03:30 backup. It deletes due audio, cancels any work
+  waiting on it, and writes `critique.audio_purge` to the audit log. It also
+  clears abandoned chat jobs.
+- The deletion date is derived (upload time + effective retention), not
+  stored. Changing a setting therefore can't leave a stale date behind.
+  `audioDue` (TypeScript) and the sweep's SQL are tested against the same
+  cases.
+- `storage/critique-audio` is outside `backup.mjs`'s `MEDIA_DIRS`, so
+  deleted audio isn't in a backup.
+
+**Worker side** (AudioTranscriber, branch `grader-worker`):
+- `diarize.transcribe()` returns segments with aligned words and per-word
+  speakers. `run()` is built on it, and the GUI's `.json` now includes the
+  words too.
+- `grader_worker.py`: a self-test at start (ffmpeg; on NVIDIA, a CUDA matmul
+  and a faster-whisper smoke transcription). It reports capabilities with
+  `ollama list` digests and leases jobs with a long poll.
+- A heartbeat thread renews the lease during long steps. The recording lives
+  in a temp directory for one job, and its checksum is verified.
+- Free VRAM is checked before advertising transcription. Our own Ollama
+  models count as free, since the worker unloads them before it transcribes.
+- It refuses plain HTTP or unverified TLS to anything but localhost.
+- `setup-linux.sh` does the cu128 PyTorch install, and writes `worker.env`
+  with `LD_LIBRARY_PATH` for the pip-installed cuBLAS/cuDNN.
+
+**What sentences gain from word timings.** Each sentence takes its times from
+its own words, and its speaker from the voice of most of its words. A
+Whisper segment that runs across a change of voice is split correctly. A
+file without words falls back to Phase 0's proportional timing.
+
+**How it was checked.**
+- Vitest covers the queue through the real route handlers (auth, leasing by
+  capability, a lapsed lease, retry vs. fail, a malformed result), the
+  upload, and the session actions. `node --test` covers the sweep. Python
+  `unittest` covers the worker against a stand-in that follows the routes'
+  contract.
+- One real run: 150 s of the April recording through `diarize.transcribe`
+  (MLX, pyannote on MPS) took 94 s on the Mac. Words lined up with the text
+  in all 32 segments, and grader's validator and parser accepted the
+  output.
+- Whisper wrote "Maylene" even with "Mylene" in the prompt. The fuzzy match
+  catches it, but the prompt is a hint, not a fix.
+- **Not yet checked:** the UI in a browser (the preview couldn't start), the
+  worker against a running grader, and anything on the VM's GPU.
+
+**Not built, deliberately:**
+- Gate 1 decisions (the confirmed spans) still live in the browser, as in
+  Phase 0. `critique_spans`, `critique_observations` and `grade_suggestions`
+  come with Phase 2, which needs them.
+- Without stored spans there's no "still needs confirming" state, so the
+  warning three days before audio is deleted isn't built either.
+- No play buttons yet: the audio is served only to workers.
+
+**To install on the VM:**
+1. Clone AudioTranscriber to `/work/cnh5/AudioTranscriber` (branch
+   `grader-worker` until it's merged) and run `./setup-linux.sh`.
+2. Write `config.yaml`: `hf_token`, plus `grader.url:
+   https://127.0.0.1:<PORT>` and `verify_tls: false`.
+3. Issue the token with `npm run worker -- add vm-5090`.
+4. Install Ollama, bound to 127.0.0.1, and pull the model.
+5. Run `grader_worker.py --check`.
+6. Deploy. `deploy-remote.sh` installs and starts `grader-worker.service`
+   once the checkout exists.
+7. For remote mode, do the same on the Mac with grader's public URL and a
+   token of its own.
 
 ## Open questions
 

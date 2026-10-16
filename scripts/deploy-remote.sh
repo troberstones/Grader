@@ -204,8 +204,23 @@ fi
 # (see docs/operations.md "Backup & restore"); reinstalling them here is
 # unrelated to the swap above but has always been part of this deploy step.
 cp "$REMOTE_DIR/scripts/systemd/grader-backup.service" "$REMOTE_DIR/scripts/systemd/grader-backup.timer" ~/.config/systemd/user/
+# Critique audio retention (docs/critique-audio-grading.md "Privacy and policy").
+cp "$REMOTE_DIR/scripts/systemd/grader-critique-purge.service" "$REMOTE_DIR/scripts/systemd/grader-critique-purge.timer" ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now grader-backup.timer
+systemctl --user enable --now grader-critique-purge.timer
+
+# The co-located inference worker, only once its AudioTranscriber checkout
+# has been set up (setup-linux.sh); until then recordings wait in the queue
+# for a worker elsewhere. Restarted so it picks up a new release's API.
+if [ -x /work/cnh5/AudioTranscriber/venv/bin/python ] && [ -f /work/cnh5/AudioTranscriber/grader_worker.py ]; then
+  cp "$REMOTE_DIR/scripts/systemd/grader-worker.service" ~/.config/systemd/user/
+  systemctl --user daemon-reload
+  systemctl --user enable grader-worker.service >/dev/null
+  systemctl --user restart grader-worker.service
+else
+  echo "--> No AudioTranscriber worker at /work/cnh5/AudioTranscriber; skipping grader-worker.service"
+fi
 REMOTE_SWAP
 
 echo "==> Status"
