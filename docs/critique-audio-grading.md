@@ -1,6 +1,6 @@
 # Grading from a recorded critique
 
-Written 2026-10-15. Status: design, nothing built.
+Written 2026-10-15. Status: Phase 0 built (see "Phase 0: what was built, and what the real recording showed"); Phases 1–4 are design.
 
 The professor records a class critique, uploads the audio to grader, and gets
 back — for each student who was critiqued — the spoken feedback as written
@@ -575,7 +575,7 @@ the panel goes back to showing evidence only, and says why.
 
 | Phase | Delivers | Risk it retires |
 |---|---|---|
-| 0 | Recording protocol on the upload screen. Upload an existing AudioTranscriber `.json` instead of pasting text. Gate 1 timeline. Local segmentation replaces the chat-assistant paste. Feedback only, into the existing `importFeedback`. | Attribution, privacy of the current flow |
+| 0 ✓ | Recording protocol on the upload screen. Upload an existing AudioTranscriber `.json` instead of pasting text. Gate 1 timeline. Local segmentation (deterministic, see below) and local drafting replace the chat-assistant paste. Feedback only, into the existing `importFeedback`. | Attribution, privacy of the current flow |
 | 1 | Audio upload, `inference_jobs` + `inference_workers`, `grader_worker.py`, `transcribe()` with word timestamps, purge policy. Co-located worker on the VM first (`setup-linux.sh`, `grader-worker.service`); then point the same worker at the grader from the Mac to prove remote mode works before it's needed. | Operations, retention, losing the GPU |
 | 2 | Evidence extraction + quote check + backtest harness. Observations shown in the panel, still no levels. | Hallucination; measures whether critiques carry enough signal at all |
 | 3 | Level judgment in shadow mode | Calibration |
@@ -589,6 +589,78 @@ rubric**. That alone saves most of the typing, and it is far safer than
 suggested grades.
 
 ---
+
+## Phase 0: what was built, and what the real recording showed
+
+Built 2026-10-15. **Ingest comments → From a transcript file** in the grade
+sheet:
+
+1. Choose AudioTranscriber's `.json`. The recording guidance is on this
+   screen.
+2. Tick the instructor's voice. The voice with the most talk time is ticked
+   to start with, and each voice shows sample lines.
+3. Gate 1: the proposed stretches, one per critique. Each can be assigned a
+   student, marked general or skipped, have its start moved a line at a
+   time, be merged into the stretch before, or be split at any line. A
+   coverage line names students with no critique. Drafting stays disabled
+   until every stretch is settled.
+4. Drafts: each student's lines (all of their stretches) go to the local
+   model with names replaced. If no model is reachable, the draft is the
+   instructor's own words. The professor edits each draft, then saves it
+   through `importFeedback`.
+
+Code: `src/lib/feedback/critique-transcript.ts` (pure, with tests),
+`src/actions/critique.ts`, `src/lib/inference.ts`, and
+`critique-transcript-flow.tsx` next to the existing dialog. No migration:
+nothing is stored except the feedback the professor saves. The
+chat-assistant path is still available as the other choice.
+
+Configuration: `OLLAMA_URL` (default `http://127.0.0.1:11434`) and
+`CRITIQUE_MODEL` (default `qwen3.6:latest`).
+
+**Segmentation is deterministic in Phase 0, not an LLM.** Run against the
+April Advanced Shading final review (28 min, nine critiques), with a roster
+built from the first names spoken in it:
+
+- **Named handoffs were all found** (six of them), each at the right
+  sentence. That includes a misheard name (fuzzy and sound-alike matching),
+  a handoff in the middle of a paragraph ("Okay. Next. Okay. June."), and a
+  name repeated in the next sentence.
+- **Three critiques never named the student**, and naming was the only rule
+  at first. One opened with "And, uh, how did it go?". In another, the
+  student said "Oh, I'm Anne, by the way" a minute into their own critique.
+  In the third, the student introduced themself first. Two rules were added:
+  an "unnamed" stretch starts where the instructor asks "how did it go?" and
+  a voice that's new to the current stretch answers; and a stretch that
+  starts with a self-introduction is moved back to where that voice started
+  talking. With them, all nine critiques are found. One start is about 45
+  seconds late (the student and the instructor talked before the cue), which
+  the professor drags back.
+- **Diarization gave two different students the same speaker label**
+  (SPEAKER_04 for both). The unnamed-handoff rule still split them, because
+  a different voice spoke in between. This is the pitfall the design
+  predicted: speaker labels are a hint, not an identity.
+- An early false positive, "Same thing here." read as a student called Sam,
+  led to two rules: a sound-alike match never counts as a handoff on a cue
+  word alone, only when the name is said directly to someone; and "let's
+  see" is not a cue, because professors say it constantly while looking at
+  work.
+
+An LLM pass over the boundaries can wait until a recording shows that these
+rules aren't enough. Gate 1 catches what they miss either way.
+
+**Drafting.** With `qwen3.6` (36B) on an Apple Silicon Mac, each student
+takes 8–19 s (about 900 prompt tokens). The drafts kept the instructor's
+specific points and vocabulary, and added nothing the instructor hadn't
+said. One left out the positives ("the wood here looks good"); the prompt
+asks for both and may need to push harder.
+
+**Finding for Phase 2:** with `think: false`, `qwen3.6` **ignored Ollama's
+`format` JSON schema** and answered in plain prose, while `gemma4:e4b`
+followed it. Drafting asks for plain text, so it's unaffected. Evidence
+extraction, though, can't assume structured output is enforced. Validate
+every reply against the schema, and test structured output for each model
+as part of the backtest.
 
 ## Open questions
 
