@@ -13,4 +13,13 @@ export interface DraftCriterion {
   share: number;
   /** Index is the level, 0-3 — same convention as the pure engine (src/lib/rubric/). */
   levels: [string, string, string, string];
+  /**
+   * Set when the criterion came from a library component with
+   * `{{Label|fallback}}` parameters: the component's original wording, which
+   * `levels`/`description` are re-filled from as `paramValues` change. Dropped
+   * the moment the professor edits a level by hand, after which the text is
+   * just text. Never saved — a rubric stores only the filled-in wording.
+   */
+  template?: { description: string; levels: [string, string, string, string] };
+  paramValues?: Record<string, string>;
 }

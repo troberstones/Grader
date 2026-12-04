@@ -114,6 +114,19 @@ export const rubricLevels = sqliteTable("rubric_levels", {
   points: real("points"),
 });
 
+// Reusable criteria saved to the component library — see
+// drizzle/0016_rubric_components.sql and src/lib/rubric/components.ts.
+export const rubricComponents = sqliteTable("rubric_components", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  description: text("description"),
+  tags: text("tags").notNull().default("[]"), // JSON string[]
+  levels: text("levels").notNull(), // JSON [string, string, string, string], lowest first
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+});
+
 // ─── Assignments ────────────────────────────────────────
 
 export const assignments = sqliteTable("assignments", {

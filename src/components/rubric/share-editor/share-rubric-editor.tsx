@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Library, Sparkles } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +14,12 @@ import { CriteriaGrid } from "./criteria-grid";
 import { PasteImportPanel } from "./paste-import-panel";
 import { RUBRIC_TEMPLATES } from "./templates";
 import type { DraftCriterion } from "./types";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { getComponentLibrary, saveComponent } from "@/actions/rubric-components";
+import { fillParams, type RubricComponent } from "@/lib/rubric/components";
+import { BUILTIN_COMPONENTS, STARTER_RUBRICS } from "@/lib/rubric-library/builtin";
+import { ComponentLibraryPanel } from "./component-library-panel";
+import { componentToDraft, draftToLibraryText } from "./library";
 
 interface Props {
   initialData?: NormalRubric | null;
@@ -47,6 +54,54 @@ export function ShareRubricEditor({ initialData, onSave, saving }: Props) {
   const [started, setStarted] = useState(!!initialData);
   const [errors, setErrors] = useState<Issue[] | null>(null);
   const [showAiPanel, setShowAiPanel] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [library, setLibrary] = useState<RubricComponent[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getComponentLibrary()
+      .then((lib) => !cancelled && setLibrary(lib))
+      .catch((err) => {
+        console.error("getComponentLibrary error:", err);
+        // The built-ins need no server; fall back to them rather than an empty drawer.
+        if (!cancelled) setLibrary(BUILTIN_COMPONENTS);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const addedNames = useMemo(() => new Set(criteria.map((c) => c.name.trim().toLowerCase())), [criteria]);
+
+  function addComponent(component: RubricComponent) {
+    setCriteria((prev) => [...prev, componentToDraft(component)]);
+    toast.success(`Added "${component.name}"`);
+  }
+
+  function startFromStarter(tag: string) {
+    const starter = STARTER_RUBRICS.find((s) => s.tag === tag);
+    if (!starter) return;
+    const byId = new Map(BUILTIN_COMPONENTS.map((c) => [c.id, c]));
+    setCriteria(starter.componentIds.flatMap((id) => (byId.has(id) ? [componentToDraft(byId.get(id)!)] : [])));
+    if (!name) setName(tag);
+    setStarted(true);
+  }
+
+  async function saveToLibrary(criterion: DraftCriterion) {
+    const text = draftToLibraryText(criterion);
+    const out = await saveComponent({
+      name: criterion.name,
+      description: text.description,
+      tags: name.trim() ? [name.trim()] : [],
+      levels: text.levels,
+    });
+    if (!out.ok) {
+      toast.error(out.message);
+      return;
+    }
+    toast.success(out.updated ? `Updated "${criterion.name}" in the library` : `Saved "${criterion.name}" to the library`);
+    getComponentLibrary().then(setLibrary).catch(() => {});
+  }
 
   function startFromTemplate(templateKey: string) {
     const template = RUBRIC_TEMPLATES.find((t) => t.key === templateKey);
@@ -82,7 +137,9 @@ export function ShareRubricEditor({ initialData, onSave, saving }: Props) {
         name: c.name,
         description: c.description || undefined,
         share: c.share,
-        levels: c.levels.map((desc) => ({ description: desc })),
+        // A token typed by hand outside a library component would otherwise
+        // reach students as literal braces.
+        levels: c.levels.map((desc) => ({ description: fillParams(desc, c.paramValues ?? {}) })),
       })),
     };
     // Same check the server runs — catching it here means an incomplete
@@ -102,7 +159,30 @@ export function ShareRubricEditor({ initialData, onSave, saving }: Props) {
     return (
       <div className="space-y-6">
         <div>
-          <h3 className="text-sm font-semibold">Start from a template</h3>
+          <h3 className="text-sm font-semibold">Start from a starter rubric</h3>
+          <p className="text-xs text-muted-foreground">
+            Criteria with their level descriptions already written. Adjust a share or two and you can grade.
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {STARTER_RUBRICS.map((s) => {
+            const names = s.componentIds.map((id) => BUILTIN_COMPONENTS.find((c) => c.id === id)?.name).filter(Boolean);
+            return (
+              <button
+                key={s.tag}
+                type="button"
+                onClick={() => startFromStarter(s.tag)}
+                className="rounded-lg border p-3 text-left transition-colors hover:border-primary/60 hover:bg-primary/5"
+              >
+                <div className="text-sm font-semibold">{s.tag}</div>
+                <div className="mt-1 text-xs text-muted-foreground">{names.join(" · ")}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="border-t pt-4">
+          <h3 className="text-sm font-semibold">Or start from a weight template</h3>
           <p className="text-xs text-muted-foreground">
             Picks a starting weight split across four common categories — fully editable afterward, including
             renaming or adding criteria. Or start blank, or generate one with AI below.
@@ -163,10 +243,34 @@ export function ShareRubricEditor({ initialData, onSave, saving }: Props) {
         </Button>
       </div>
 
-      <Button type="button" variant="outline" size="sm" onClick={() => setShowAiPanel((v) => !v)} className="self-start">
-        <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-        {showAiPanel ? "Hide Generate with AI" : "Generate with AI…"}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" onClick={() => setLibraryOpen(true)}>
+          <Library className="mr-1.5 h-3.5 w-3.5" />
+          Add from library
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setShowAiPanel((v) => !v)}>
+          <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+          {showAiPanel ? "Hide Generate with AI" : "Generate with AI…"}
+        </Button>
+      </div>
+
+      <Sheet open={libraryOpen} onOpenChange={setLibraryOpen}>
+        <SheetContent side="right" className="w-full p-4 sm:max-w-lg data-[side=right]:sm:max-w-lg">
+          <SheetHeader className="p-0">
+            <SheetTitle>Component library</SheetTitle>
+            <SheetDescription>
+              Criteria with their four levels already written. Built-in ones, ones you saved, and every criterion
+              in your existing rubrics.
+            </SheetDescription>
+          </SheetHeader>
+          <ComponentLibraryPanel
+            library={library}
+            addedNames={addedNames}
+            onAdd={addComponent}
+            onDeleted={(id) => setLibrary((lib) => lib?.filter((c) => c.id !== id) ?? lib)}
+          />
+        </SheetContent>
+      </Sheet>
 
       {showAiPanel && (
         <Card>
@@ -210,7 +314,7 @@ export function ShareRubricEditor({ initialData, onSave, saving }: Props) {
         </CardContent>
       </Card>
 
-      <CriteriaGrid criteria={criteria} onChange={setCriteria} showErrors={!!errors} />
+      <CriteriaGrid criteria={criteria} onChange={setCriteria} showErrors={!!errors} onSaveToLibrary={saveToLibrary} />
 
       {criteria.length < 1 && (
         <p className="text-xs text-muted-foreground">A rubric needs at least 1 criterion before it can be saved.</p>

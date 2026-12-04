@@ -4,8 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
-import { Plus, Trash2, ChevronUp, ChevronDown } from "lucide-react";
+import { Plus, Trash2, ChevronUp, ChevronDown, BookmarkPlus } from "lucide-react";
 import { HOUSE_LABELS } from "@/lib/rubric";
+import { findParams } from "@/lib/rubric/components";
+import { setParam } from "./library";
 import type { DraftCriterion } from "./types";
 
 interface Props {
@@ -13,6 +15,8 @@ interface Props {
   onChange: (next: DraftCriterion[]) => void;
   /** Highlight empty/too-short required fields — set after a failed save attempt. */
   showErrors?: boolean;
+  /** Save one row to the component library. Omit to hide the button. */
+  onSaveToLibrary?: (criterion: DraftCriterion) => void;
 }
 
 /**
@@ -40,7 +44,9 @@ function levelInvalid(desc: string): boolean {
  * computed from share + the rubric's band calibration (BandCalibration)
  * against whatever assignment this rubric is attached to.
  */
-export function CriteriaGrid({ criteria, onChange, showErrors }: Props) {
+export function CriteriaGrid({ criteria, onChange, showErrors, onSaveToLibrary }: Props) {
+  const totalShare = criteria.reduce((sum, c) => sum + (c.share > 0 ? c.share : 0), 0);
+
   function update(idx: number, patch: Partial<DraftCriterion>) {
     onChange(criteria.map((c, i) => (i === idx ? { ...c, ...patch } : c)));
   }
@@ -51,7 +57,8 @@ export function CriteriaGrid({ criteria, onChange, showErrors }: Props) {
         if (i !== idx) return c;
         const levels = [...c.levels] as DraftCriterion["levels"];
         levels[levelIdx] = text;
-        return { ...c, levels };
+        // Hand-edited wording no longer follows the component's parameters.
+        return { ...c, levels, template: undefined, paramValues: undefined };
       }),
     );
   }
@@ -116,10 +123,30 @@ export function CriteriaGrid({ criteria, onChange, showErrors }: Props) {
                     className="h-6 w-16 text-xs"
                     title="Relative importance — not a percentage, doesn't need to sum to anything"
                   />
+                  <span className="text-xs tabular-nums text-muted-foreground" title="Share of the assignment's points">
+                    {totalShare > 0 ? `${Math.round((Math.max(criterion.share, 0) / totalShare) * 100)}%` : ""}
+                  </span>
                 </div>
               </div>
 
-              <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="flex-1 space-y-2">
+              {criterion.template && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md bg-primary/5 px-2.5 py-1.5">
+                  {findParams([criterion.template.description, ...criterion.template.levels]).map((p) => (
+                    <label key={p.label} className="flex items-center gap-1.5 text-xs">
+                      <span className="font-medium">{p.label}</span>
+                      <Input
+                        value={criterion.paramValues?.[p.label] ?? ""}
+                        onChange={(e) => onChange(criteria.map((c, i) => (i === idx ? setParam(c, p.label, e.target.value) : c)))}
+                        placeholder={p.fallback || p.label.toLowerCase()}
+                        className="h-6 w-44 text-xs"
+                      />
+                    </label>
+                  ))}
+                  <span className="text-[11px] text-muted-foreground">Left blank, the wording stays general.</span>
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {DISPLAY_ORDER.map((levelIdx) => {
                   const desc = criterion.levels[levelIdx];
                   return (
@@ -139,7 +166,22 @@ export function CriteriaGrid({ criteria, onChange, showErrors }: Props) {
                   );
                 })}
               </div>
+              </div>
 
+              <div className="flex shrink-0 flex-col">
+              {onSaveToLibrary && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => onSaveToLibrary(criterion)}
+                  className="h-8 w-8 text-muted-foreground"
+                  title="Save to library"
+                  aria-label="Save to library"
+                >
+                  <BookmarkPlus className="h-4 w-4" />
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"
@@ -149,6 +191,7 @@ export function CriteriaGrid({ criteria, onChange, showErrors }: Props) {
               >
                 <Trash2 className="h-4 w-4" />
               </Button>
+              </div>
             </div>
           </CardContent>
         </Card>

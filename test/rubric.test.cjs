@@ -678,3 +678,61 @@ test("a late day costs one whole letter grade", () => {
   assert.strictEqual(lowerLetter("A", 9), "F");
   assert.strictEqual(lowerLetter("B", 0), "B");
 });
+
+// ─── components: parameters, merge, search ─────────────────────────────
+
+const {
+  findParams,
+  fillParams,
+  fillComponent,
+  mergeComponents,
+  searchComponents,
+  allTags,
+} = require("./.build/components");
+
+test("a parameter reads as its value when filled and its fallback when blank", () => {
+  const text = "Stays within {{Triangle budget|the assignment's budget}}.";
+  assert.strictEqual(fillParams(text, { "Triangle budget": "5,000 triangles" }), "Stays within 5,000 triangles.");
+  assert.strictEqual(fillParams(text, { "Triangle budget": "   " }), "Stays within the assignment's budget.");
+  assert.strictEqual(fillParams(text, {}), "Stays within the assignment's budget.");
+});
+
+test("parameter labels match case-insensitively and a bare token falls back to its label", () => {
+  assert.strictEqual(fillParams("Uses {{Frame Rate}}.", { "frame rate": "24 fps" }), "Uses 24 fps.");
+  assert.strictEqual(fillParams("Uses {{Frame Rate}}.", {}), "Uses frame rate.");
+});
+
+test("the same label across levels is one parameter, fallback taken from wherever it is given", () => {
+  const params = findParams(["A {{Budget}} here", "B {{budget|the budget}} there", "C {{Density|target}}"]);
+  assert.deepStrictEqual(params, [
+    { label: "Budget", fallback: "the budget" },
+    { label: "Density", fallback: "target" },
+  ]);
+});
+
+test("fillComponent fills every level and leaves text without tokens alone", () => {
+  const filled = fillComponent(
+    { name: "Poly Budget", description: "Under {{B|budget}}", levels: ["a {{B|budget}}", "b", "c", "d {{B|budget}}"] },
+    { B: "5k" },
+  );
+  assert.deepStrictEqual(filled, { name: "Poly Budget", description: "Under 5k", levels: ["a 5k", "b", "c", "d 5k"] });
+});
+
+function comp(id, name, top, tags = []) {
+  return { id, source: "builtin", name, description: "", tags, levels: ["0", "1", "2", top] };
+}
+
+test("merging keeps the first of two components with the same name and top-level wording", () => {
+  const merged = mergeComponents(
+    [comp("builtin:a", "Topology", "Clean loops.")],
+    [comp("rubric:9", " topology ", "clean  loops."), comp("rubric:10", "Topology", "Different wording.")],
+  );
+  assert.deepStrictEqual(merged.map((c) => c.id), ["builtin:a", "rubric:10"]);
+});
+
+test("search matches every word across name, tags and levels, and filters by tag", () => {
+  const list = [comp("1", "UV Layout", "Seams hidden.", ["Modeling"]), comp("2", "Light Response", "Seams? no.", ["Shading"])];
+  assert.deepStrictEqual(searchComponents(list, "seams modeling").map((c) => c.id), ["1"]);
+  assert.deepStrictEqual(searchComponents(list, "", "shading").map((c) => c.id), ["2"]);
+  assert.deepStrictEqual(allTags(list), ["Modeling", "Shading"]);
+});
