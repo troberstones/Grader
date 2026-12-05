@@ -18,6 +18,7 @@ import { Trash2 } from "lucide-react";
 import type { getAssignment } from "@/actions/assignments";
 import type { getRubrics } from "@/actions/rubrics";
 import { formatTerm } from "@/lib/terms";
+import { DuplicateAssignmentButton } from "@/components/assignments/duplicate-assignment-button";
 
 type Assignment = NonNullable<Awaited<ReturnType<typeof getAssignment>>>;
 type Rubric = Awaited<ReturnType<typeof getRubrics>>[number];
@@ -277,9 +278,12 @@ export function EditAssignmentClient({ assignment, rubrics }: EditAssignmentClie
           <LinkButton href={`/assignments/${assignment.id}`} variant="outline">
             Cancel
           </LinkButton>
-          <Button onClick={handleSave} disabled={saving || !name}>
-            {saving ? "Saving…" : "Save Changes"}
-          </Button>
+          <div className="flex gap-3">
+            <DuplicateAssignmentButton assignmentId={assignment.id} />
+            <Button onClick={handleSave} disabled={saving || !name}>
+              {saving ? "Saving…" : "Save Changes"}
+            </Button>
+          </div>
         </div>
       </div>
 

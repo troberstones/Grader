@@ -24,6 +24,7 @@ import { feedbackTestMode } from "@/lib/feedback/config";
 import { feedbackHistory } from "@/lib/feedback/history";
 import type { Term } from "@/lib/terms";
 import { rescoreAssignmentGrades } from "@/lib/grading/rescore";
+import { cloneRubric } from "@/actions/rubrics";
 
 // ─── Deletion guards ────────────────────────────────────────────────────────
 
@@ -252,6 +253,47 @@ export async function createAssignment(data: {
   revalidatePath(`/courses/${data.courseId}`);
   revalidatePath("/assignments");
   return result[0];
+}
+
+/**
+ * Copies an assignment within its own course: same description, due date,
+ * points and submission type, named "<name> (Copy)". The rubric is
+ * deep-cloned (same rule as copyCourse — editing the copy's rubric must never
+ * touch the original's). Submissions, grades, annotations and LMS ids are not
+ * copied: the copy starts ungraded and unlinked.
+ */
+export async function duplicateAssignment(id: number) {
+  const [source] = await db.select().from(assignments).where(eq(assignments.id, id));
+  if (!source) throw new Error("Assignment not found.");
+  await requireCapability("course.edit", { kind: "assignment", assignmentId: id, courseId: source.courseId });
+
+  let rubricId: number | null = null;
+  if (source.rubricId) {
+    const cloned = await cloneRubric(source.rubricId);
+    rubricId = cloned?.id ?? null;
+  }
+
+  const [copy] = await db
+    .insert(assignments)
+    .values({
+      courseId: source.courseId,
+      rubricId,
+      name: `${source.name} (Copy)`,
+      description: source.description,
+      dueDate: source.dueDate,
+      pointsPossible: source.pointsPossible,
+      submissionType: source.submissionType,
+      sortOrder: source.sortOrder,
+      lmsAssignmentId: null,
+      lmsGradebookId: null,
+      lmsDiscussionUrl: null,
+    })
+    .returning();
+
+  revalidatePath(`/courses/${source.courseId}`);
+  revalidatePath("/assignments");
+  revalidatePath("/rubrics");
+  return copy;
 }
 
 export type UpdateAssignmentOutcome =

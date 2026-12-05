@@ -18,7 +18,7 @@ import {
 } from "@/db/schema";
 import { createSession } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
-import { deleteAssignment, updateAssignment } from "@/actions/assignments";
+import { deleteAssignment, duplicateAssignment, updateAssignment } from "@/actions/assignments";
 
 async function seedSignedInAdmin() {
   const passwordHash = await hashPassword("adminpassword123");
@@ -248,5 +248,53 @@ describe("updateAssignment", () => {
     const oldCriteriaIds = Object.values(criteria).map((c) => c.id);
     const orphans = await db.select().from(gradeEntries).where(inArray(gradeEntries.criteriaId, oldCriteriaIds));
     expect(orphans).toHaveLength(0);
+  });
+});
+
+describe("duplicateAssignment", () => {
+  it("copies settings into the same course with an independent rubric and no submissions or LMS link", async () => {
+    await seedSignedInAdmin();
+    const { course } = await seedCourseAndAssignment();
+    const { rubric } = await seedGradableShareRubric("Figure Rubric");
+    const [source] = await db
+      .insert(assignments)
+      .values({
+        courseId: course.id,
+        rubricId: rubric.id,
+        name: "Portrait",
+        description: "Paint a portrait.",
+        dueDate: "2026-10-01",
+        pointsPossible: 50,
+        submissionType: "video",
+        lmsAssignmentId: "LS-123",
+      })
+      .returning();
+    const student = await seedStudent();
+    await db.insert(submissions).values({
+      assignmentId: source.id,
+      studentId: student.id,
+      filePath: "x.png",
+      fileName: "x.png",
+      fileType: "image/png",
+      mediaType: "image",
+    });
+
+    const copy = await duplicateAssignment(source.id);
+
+    expect(copy.id).not.toBe(source.id);
+    expect(copy).toMatchObject({
+      courseId: course.id,
+      name: "Portrait (Copy)",
+      description: "Paint a portrait.",
+      dueDate: "2026-10-01",
+      pointsPossible: 50,
+      submissionType: "video",
+      lmsAssignmentId: null,
+    });
+    expect(copy.rubricId).not.toBeNull();
+    expect(copy.rubricId).not.toBe(rubric.id);
+    const clonedCriteria = await db.select().from(rubricCriteria).where(eq(rubricCriteria.rubricId, copy.rubricId!));
+    expect(clonedCriteria.map((c) => c.name)).toEqual(["Balance", "Craft"]);
+    expect(await db.select().from(submissions).where(eq(submissions.assignmentId, copy.id))).toHaveLength(0);
   });
 });
