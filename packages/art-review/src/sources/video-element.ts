@@ -28,6 +28,12 @@ export class VideoElementSource implements FrameSource {
   private lastSeekFrame = -1;
   /** Frame whose pixels the element actually holds (currentTime runs ahead mid-seek). */
   private shownFrame = 0;
+  /**
+   * Whether the element has ever presented a picture. Mid-seek Chrome drops
+   * readyState back to HAVE_METADATA; that is not "nothing to show yet", and
+   * must not be reported as such or the stage clears to black every seek.
+   */
+  private hasPicture = false;
   private seekPending = false;
   private queuedSeek: number | null = null;
 
@@ -71,7 +77,11 @@ export class VideoElementSource implements FrameSource {
     v.loop = false;
     this.video = v;
 
+    v.addEventListener("loadeddata", () => {
+      this.hasPicture = true;
+    });
     v.addEventListener("seeked", () => {
+      this.hasPicture = true;
       this.seekPending = false;
       this.shownFrame = this.currentFrame();
       this.version++;
@@ -209,7 +219,12 @@ export class VideoElementSource implements FrameSource {
   peek(frame: number): FrameRef | null {
     if (this.video.readyState < 2) {
       void this.ready().catch(() => {});
-      return null;
+      // Before the first picture there is genuinely nothing to draw. After it,
+      // a low readyState only means a seek is in flight: keep reporting the
+      // frame on screen and let the renderer hold its texture (see
+      // uploadTexture), rather than returning null and leaving the stage
+      // cleared to black for every seek while scrubbing.
+      if (!this.hasPicture) return null;
     }
     if (!this.nativePlayback) {
       const target = Math.min(this.frameCount - 1, Math.max(0, Math.round(frame)));
@@ -286,6 +301,7 @@ export class VideoElementSource implements FrameSource {
     this.stopRvfc();
     this.video.pause();
     this.video.removeAttribute("src");
+    this.hasPicture = false;
     this.video.load();
     this.listeners.clear();
   }
