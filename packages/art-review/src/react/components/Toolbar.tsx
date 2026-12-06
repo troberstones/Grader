@@ -430,6 +430,20 @@ interface InkRailProps {
   artwork?: { index: number; count: number; onStep: (dir: -1 | 1) => void };
   /** Step between students; the host decides who is skipped. Omitted → no buttons. */
   student?: { canPrev: boolean; canNext: boolean; onStep: (dir: -1 | 1) => void };
+  /**
+   * Flip between the work under review and reference work from another
+   * group (an earlier assignment), or show the pair side by side. Omitted
+   * when there is nothing to compare against.
+   */
+  groups?: {
+    /** Name of the reference group, for tooltips. */
+    other: string;
+    /** True while the reference file is the one on screen. */
+    onReference: boolean;
+    sideBySide: boolean;
+    onFlip: () => void;
+    onSideBySide: () => void;
+  };
   /** One column and a slimmer rail; same controls, same order. */
   narrow?: boolean;
 }
@@ -465,6 +479,7 @@ export function InkRail({
   onClear,
   artwork,
   student,
+  groups,
   narrow = false,
 }: InkRailProps) {
   const cols: CSSProperties = narrow ? { ...grid, gridTemplateColumns: "1fr" } : grid;
@@ -622,6 +637,35 @@ export function InkRail({
               title="Next student with work"
             >
               ▶
+            </button>
+          </div>
+        </>
+      )}
+
+      {groups && (
+        <>
+          <Rule />
+          <span style={{ ...label, fontSize: 9 }}>Compare</span>
+          <div style={cols}>
+            <button
+              onClick={groups.onFlip}
+              style={{ ...iconButton(groups.onReference), width: "100%" }}
+              title={
+                groups.onReference
+                  ? "Back to this assignment  \\"
+                  : `Flip to ${groups.other}  \\`
+              }
+              aria-pressed={groups.onReference}
+            >
+              ⇄
+            </button>
+            <button
+              onClick={groups.onSideBySide}
+              style={{ ...iconButton(groups.sideBySide), width: "100%" }}
+              title={groups.sideBySide ? "Close side by side" : `Side by side with ${groups.other}`}
+              aria-pressed={groups.sideBySide}
+            >
+              ◫
             </button>
           </div>
         </>

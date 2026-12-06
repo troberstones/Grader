@@ -586,6 +586,53 @@ export function ArtReviewer({
     if (linkView) dispatch({ a: "view", zoom, panX, panY, fit });
   }, [compareItem, items, state, dispatch]);
 
+  // ── Reference group (e.g. an earlier assignment) ─────────────────────────────
+  // Files carrying a `group` are reference work from elsewhere; the rest are
+  // under review. Each file pairs with the one in the same position on the
+  // other side, so "this pass vs the last one" lines up file for file and
+  // falls back to the last file when one side has fewer.
+  const referenceName = useMemo(() => items.find((i) => i.group)?.group ?? null, [items]);
+  const counterpart = useCallback(
+    (of: ReviewItem | null | undefined): ReviewItem | null => {
+      if (!of || !referenceName) return null;
+      const own = items.filter((i) => !!i.group === !!of.group);
+      const other = items.filter((i) => !!i.group !== !!of.group);
+      if (!other.length) return null;
+      const k = Math.max(0, own.indexOf(of));
+      return other[Math.min(k, other.length - 1)];
+    },
+    [items, referenceName],
+  );
+
+  const flipGroup = useCallback(() => {
+    const target = counterpart(item);
+    if (!target) return;
+    // Side by side with the pair already, flipping is trading places.
+    if (compareItem?.id === target.id) {
+      swapCompare();
+      return;
+    }
+    const { zoom, panX, panY, fit, linkView } = state;
+    dispatch({ a: "goto", item: items.indexOf(target) });
+    // Hold the framing still so the flip reads as a before/after, not a jump.
+    if (linkView) dispatch({ a: "view", zoom, panX, panY, fit });
+  }, [counterpart, item, compareItem, swapCompare, state, dispatch, items]);
+
+  const sideBySideGroup = useCallback(() => {
+    const target = counterpart(item);
+    setCompareId((cur) => (cur && cur === target?.id ? null : target?.id ?? null));
+  }, [counterpart, item]);
+
+  const groupsControl = referenceName
+    ? {
+        other: referenceName,
+        onReference: !!item?.group,
+        sideBySide: !!compareItem && compareItem.id === counterpart(item)?.id,
+        onFlip: flipGroup,
+        onSideBySide: sideBySideGroup,
+      }
+    : undefined;
+
   const setLinkView = useCallback(
     (on: boolean) => {
       setStoredLinkView(on);
@@ -1368,6 +1415,9 @@ export function ArtReviewer({
         case "c":
           toggleCompare();
           return;
+        case "\\":
+          flipGroup();
+          return;
 
         case "m":
           if (readOnly) return;
@@ -1400,7 +1450,7 @@ export function ArtReviewer({
     };
   }, [
     state, dispatch, viewer, activeNotes, frameCount, items.length, jumpAnnotation, setZoom, session,
-    readOnly, setTools, toggleCompare,
+    readOnly, setTools, toggleCompare, flipGroup,
   ]);
 
   const manifest = source instanceof LayeredSource ? source.manifest() : null;
@@ -1883,6 +1933,7 @@ export function ArtReviewer({
             dispatch({ a: "goto", item: Math.max(0, Math.min(items.length - 1, state.itemIndex + d)) }),
         }}
         student={studentNav}
+        groups={groupsControl}
         narrow={tier === "narrow"}
       />}
 

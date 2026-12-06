@@ -20,9 +20,11 @@ import type { getAssignment } from "@/actions/assignments";
 import { deleteSubmission } from "@/actions/submissions";
 import {
   appendStrokes,
+  comparableAssignments,
   deleteStrokes,
   getMarkers,
   getStrokes,
+  listComparisonItems,
   listReviewItems,
   loadPrefs,
   retryIngest,
@@ -188,6 +190,78 @@ export function ReviewClient({ assignment, author }: Props) {
     };
   }, [contextId, refreshKey]);
 
+  /**
+   * Another assignment to hold this one up against — "how did they do last
+   * time". Chosen once per assignment rather than per student: grading a
+   * second pass, it is the first pass for everyone.
+   */
+  const compareKey = `grader.compareWith.${assignmentId}`;
+  const [compareWith, setCompareWith] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    const v = Number(window.localStorage.getItem(compareKey));
+    return Number.isInteger(v) && v > 0 ? v : null;
+  });
+  const chooseCompareWith = useCallback(
+    (id: number | null) => {
+      setCompareWith(id);
+      if (id) window.localStorage.setItem(compareKey, String(id));
+      else window.localStorage.removeItem(compareKey);
+    },
+    [compareKey],
+  );
+  const [compareOptions, setCompareOptions] = useState<{ id: number; name: string; files: number }[]>([]);
+  const [comparison, setComparison] = useState<{ key: string; items: ReviewItem[] } | null>(null);
+  const comparisonCache = useRef(new Map<string, ReviewItem[]>());
+
+  useEffect(() => {
+    if (!contextId) return;
+    let cancelled = false;
+    comparableAssignments(contextId)
+      .then((opts) => {
+        if (!cancelled) setCompareOptions(opts);
+      })
+      .catch(() => {
+        if (!cancelled) setCompareOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contextId, refreshKey]);
+
+  useEffect(() => {
+    if (!contextId || !compareWith) return;
+    const key = `${contextId}|${compareWith}`;
+    let cancelled = false;
+    const cached = comparisonCache.current.get(key);
+    if (cached) setComparison({ key, items: cached });
+    listComparisonItems(contextId, compareWith)
+      .then((next) => {
+        if (cancelled) return;
+        comparisonCache.current.set(key, next);
+        setComparison({ key, items: next });
+      })
+      .catch(() => {
+        if (!cancelled) setComparison({ key, items: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contextId, compareWith, refreshKey]);
+
+  /**
+   * The playlist the viewer gets: this assignment's files first, so their
+   * positions (and every saved or shared item index) are unchanged, then the
+   * comparison's, which carry a `group` the rail pairs them by.
+   */
+  const comparisonItems = useMemo(
+    () => (compareWith && comparison?.key === `${contextId}|${compareWith}` ? comparison.items : NO_ITEMS),
+    [compareWith, comparison, contextId],
+  );
+  const viewerItems = useMemo(
+    () => (comparisonItems.length ? [...items, ...comparisonItems] : items),
+    [items, comparisonItems],
+  );
+
   const adapter: ReviewDataAdapter = useMemo(
     () => ({
       listItems: listReviewItems,
@@ -313,12 +387,12 @@ export function ReviewClient({ assignment, author }: Props) {
       delete kept.guides;
       delete kept.linkView;
       viewMemory.save(contextId, {
-        itemId: items[state.itemIndex]?.id ?? null,
+        itemId: viewerItems[state.itemIndex]?.id ?? null,
         compareId,
         state: kept,
       });
     },
-    [contextId, items, viewMemory],
+    [contextId, viewerItems, viewMemory],
   );
 
   /**
@@ -334,17 +408,17 @@ export function ReviewClient({ assignment, author }: Props) {
     const urlItem = openItem.get(contextId);
     const saved = viewMemory.load(contextId);
     if (saved) {
-      const byId = saved.itemId ? items.findIndex((i) => i.id === saved.itemId) : -1;
+      const byId = saved.itemId ? viewerItems.findIndex((i) => i.id === saved.itemId) : -1;
       const itemIndex = byId >= 0 ? byId : saved.state.itemIndex ?? 0;
       if (urlItem === undefined || urlItem === itemIndex) {
         return {
           state: { ...saved.state, itemIndex },
-          compareId: saved.compareId !== items[itemIndex]?.id ? saved.compareId : null,
+          compareId: saved.compareId !== viewerItems[itemIndex]?.id ? saved.compareId : null,
         };
       }
     }
     return { state: { itemIndex: urlItem ?? 0 }, compareId: null };
-  }, [contextId, items, openItem, viewMemory]);
+  }, [contextId, viewerItems, openItem, viewMemory]);
 
   const viewer = !selectedStudentId ? (
     <Centered>Select a student to begin the review.</Centered>
@@ -392,7 +466,7 @@ export function ReviewClient({ assignment, author }: Props) {
       // Remount per student: sources, caches and stroke state are all scoped
       // to one student's playlist.
       key={contextId}
-      items={items}
+      items={viewerItems}
       adapter={adapter}
       channel={channel}
       author={author}
@@ -429,6 +503,14 @@ export function ReviewClient({ assignment, author }: Props) {
               {studentIndex + 1} of {students.length}
             </span>
           )}
+          {(compareOptions.length > 0 || compareWith) && (
+            <CompareWithPicker
+              value={compareWith}
+              options={compareOptions}
+              savedName={comparisonItems[0]?.group}
+              onChange={chooseCompareWith}
+            />
+          )}
         </div>
       )}
     />
@@ -450,6 +532,58 @@ export function ReviewClient({ assignment, author }: Props) {
     </div>
   );
 }
+
+/**
+ * "vs <assignment>" in the header. The chosen assignment stays listed even for
+ * a student with nothing in it, so the choice is visibly still in force when
+ * stepping on to the next student, who may have work there.
+ */
+function CompareWithPicker({
+  value,
+  options,
+  savedName,
+  onChange,
+}: {
+  value: number | null;
+  options: { id: number; name: string; files: number }[];
+  savedName?: string;
+  onChange: (id: number | null) => void;
+}) {
+  const missing = value !== null && !options.some((o) => o.id === value);
+  return (
+    <label
+      style={{ display: "flex", alignItems: "baseline", gap: 6, fontSize: 12, color: "#adaaaa", flexShrink: 1, minWidth: 0 }}
+      title="Compare with this student's work on another assignment — then flip (⇄, or \\) or go side by side (◫) from the rail"
+    >
+      <span style={{ flexShrink: 0 }}>vs</span>
+      <select
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+        style={{
+          font: "inherit",
+          fontSize: 12,
+          color: value ? "#f2f0ef" : "#adaaaa",
+          background: "#1a1a1a",
+          border: "1px solid rgba(255,255,255,0.12)",
+          borderRadius: 4,
+          padding: "1px 4px",
+          minWidth: 0,
+          maxWidth: 220,
+        }}
+      >
+        <option value="">No comparison</option>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name} ({o.files})
+          </option>
+        ))}
+        {missing && <option value={value!}>{savedName ?? "Chosen assignment"} — nothing from this student</option>}
+      </select>
+    </label>
+  );
+}
+
+const NO_ITEMS: ReviewItem[] = [];
 
 const headerText: React.CSSProperties = {
   overflow: "hidden",

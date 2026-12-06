@@ -50,6 +50,16 @@ export interface ReviewItem {
    * rather than failing to decode it a second time in front of the user.
    */
   unavailable?: string;
+  /**
+   * Set on a file shown for reference from somewhere else — in grader, the same
+   * student's work on an earlier assignment. Files without a group are the
+   * work under review. The rail's Compare buttons pair each file with the one
+   * in the same position on the other side, so the two can be flipped between
+   * or put side by side.
+   */
+  group?: string;
+  /** Shown but not owned here: no Remove. Notes still save to the file itself. */
+  readOnly?: boolean;
 }
 
 /** A PSD layer, flattened into a list with depth for tree rendering. */

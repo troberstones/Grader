@@ -1,9 +1,9 @@
 "use server";
 
 import path from "path";
-import { and, asc, eq, gt, isNull, max, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNull, max, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { reviewMedia, reviewPrefs, reviewStrokes, submissions } from "@/db/schema";
+import { assignments, reviewMedia, reviewPrefs, reviewStrokes, submissions } from "@/db/schema";
 import { ingestFile, slideOf } from "@grader/art-review/server";
 import type { FrameMarker, ReviewItem } from "@grader/art-review";
 import { requireCapability } from "@/lib/auth/require";
@@ -291,6 +291,80 @@ export async function listReviewItems(contextId: string): Promise<ReviewItem[]> 
   await Promise.all(subs.map((s) => ensureIngested(s.id).catch(() => {})));
 
   return buildReviewItems(subs);
+}
+
+// ── Comparing against another assignment ─────────────────────────────────────
+
+/**
+ * Other assignments in the same course where this student has work, for the
+ * "compare with" picker — how they did last time, next to how they did now.
+ */
+export async function comparableAssignments(
+  contextId: string,
+): Promise<{ id: number; name: string; files: number }[]> {
+  const { assignmentId, studentId } = await parseContext(contextId);
+  const resource = await assignmentResource(assignmentId);
+  await requireCapability("roster.view", resource);
+  if (resource.kind !== "assignment") return [];
+
+  return db
+    .select({ id: assignments.id, name: assignments.name, files: count(submissions.id) })
+    .from(assignments)
+    .innerJoin(submissions, eq(submissions.assignmentId, assignments.id))
+    .where(
+      and(
+        eq(assignments.courseId, resource.courseId),
+        ne(assignments.id, assignmentId),
+        eq(submissions.studentId, studentId),
+      ),
+    )
+    .groupBy(assignments.id)
+    .orderBy(asc(assignments.sortOrder), asc(assignments.id));
+}
+
+/**
+ * The student's files from `otherAssignmentId`, ready to append to the
+ * playlist as reference: labelled with the assignment, grouped so the rail
+ * can pair them with the work under review, and read-only so Remove never
+ * reaches into another assignment from here. Notes on them still save to
+ * their own submission, as they would from that assignment's page.
+ */
+export async function listComparisonItems(
+  contextId: string,
+  otherAssignmentId: number,
+): Promise<ReviewItem[]> {
+  const { assignmentId, studentId } = await parseContext(contextId);
+  const here = await assignmentResource(assignmentId);
+  const there = await assignmentResource(otherAssignmentId);
+  await requireCapability("roster.view", here);
+  await requireCapability("roster.view", there);
+  // Same course only: the picker never offers anything else, and the context
+  // must not become a way to read across courses.
+  if (here.kind !== "assignment" || there.kind !== "assignment" || here.courseId !== there.courseId) {
+    return [];
+  }
+
+  const [other] = await db
+    .select({ name: assignments.name })
+    .from(assignments)
+    .where(eq(assignments.id, otherAssignmentId));
+  if (!other) return [];
+
+  const subs = await db
+    .select()
+    .from(submissions)
+    .where(and(eq(submissions.assignmentId, otherAssignmentId), eq(submissions.studentId, studentId)))
+    .orderBy(asc(submissions.id));
+
+  await Promise.all(subs.map((s) => ensureIngested(s.id).catch(() => {})));
+
+  const items = await buildReviewItems(subs);
+  return items.map((it) => ({
+    ...it,
+    label: `${other.name} · ${it.label}`,
+    group: other.name,
+    readOnly: true,
+  }));
 }
 
 // ── Strokes ───────────────────────────────────────────────────────────────────

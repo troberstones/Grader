@@ -73,7 +73,7 @@ export function Playlist({ items, index, disabled, onSelect, onAdd, onRemove, bu
         </>
       )}
 
-      {onRemove && current && (
+      {onRemove && current && !current.readOnly && (
         <button
           onClick={() => {
             if (window.confirm(`Remove ${current.label}? This can't be undone.`)) onRemove(current.id);
