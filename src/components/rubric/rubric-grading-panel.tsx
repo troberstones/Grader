@@ -210,6 +210,7 @@ export function RubricGradingPanel({ grading, dense = false }: Props) {
                 <div className={cn("font-bold tabular-nums", dense ? "text-2xl" : "text-3xl")}>
                   {formatScore(displayScore)}
                   <span className="text-base font-normal text-muted-foreground ml-1">/ {assignment.pointsPossible}</span>
+                  {rubricLetter && <span className="text-base font-semibold ml-2">{rubricLetter}</span>}
                 </div>
                 <div className="text-xs text-muted-foreground">
                   {gradedCount} of {totalCount} criteria
