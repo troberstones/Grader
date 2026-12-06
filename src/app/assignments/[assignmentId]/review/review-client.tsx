@@ -209,6 +209,19 @@ export function ReviewClient({ assignment, author }: Props) {
     },
     [compareKey],
   );
+  /** Side by side with the comparison, kept from one student to the next. */
+  const sideBySideKey = `grader.compareSideBySide.${assignmentId}`;
+  const [sideBySide, setSideBySide] = useState<boolean>(
+    () => typeof window !== "undefined" && window.localStorage.getItem(sideBySideKey) === "1",
+  );
+  const chooseSideBySide = useCallback(
+    (on: boolean) => {
+      setSideBySide(on);
+      if (on) window.localStorage.setItem(sideBySideKey, "1");
+      else window.localStorage.removeItem(sideBySideKey);
+    },
+    [sideBySideKey],
+  );
   const [compareOptions, setCompareOptions] = useState<{ id: number; name: string; files: number }[]>([]);
   const [comparison, setComparison] = useState<{ key: string; items: ReviewItem[] } | null>(null);
   const comparisonCache = useRef(new Map<string, ReviewItem[]>());
@@ -484,6 +497,8 @@ export function ReviewClient({ assignment, author }: Props) {
       onGuidesChange={handleGuidesChange}
       pdfWorkerUrl="/pdf.worker.min.mjs"
       studentNav={studentNav}
+      referenceSideBySide={sideBySide && !!compareWith}
+      onReferenceSideBySideChange={chooseSideBySide}
       globalControlsTarget={globalControlsSlot}
       // Whose work this is. Stepping between students is on the ink rail, so
       // this is a label, not a second set of arrows. Wide adds the assignment

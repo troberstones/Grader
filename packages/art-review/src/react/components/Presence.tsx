@@ -91,14 +91,23 @@ export function Presence({
         </label>
       )}
 
-      {stats && peers.length > 0 && (
-        <span style={{ ...label, color: C.faint }} title={peers.map((p) => p.name).join(", ")}>
-          {peers.length} other{peers.length === 1 ? "" : "s"}
+      {/* Always drawn, at a fixed width: these used to appear only while
+          another machine was connected, and coming and going they shoved the
+          whole top row sideways. */}
+      {stats && (
+        <span
+          style={{ ...label, color: C.faint, display: "inline-block", minWidth: "8ch", textAlign: "right", opacity: peers.length ? 1 : 0.5 }}
+          title={peers.length ? peers.map((p) => p.name).join(", ") : "No other machines connected"}
+        >
+          {peers.length ? `${peers.length} other${peers.length === 1 ? "" : "s"}` : "0 others"}
         </span>
       )}
-      {stats && rttMs !== null && (
-        <span style={{ ...label, color: C.faint }} title="Round-trip latency">
-          {rttMs} ms
+      {stats && (
+        <span
+          style={{ ...label, color: C.faint, display: "inline-block", minWidth: "6ch", textAlign: "right", opacity: rttMs !== null ? 1 : 0.5 }}
+          title="Round-trip latency"
+        >
+          {rttMs !== null ? `${rttMs} ms` : "— ms"}
         </span>
       )}
     </div>

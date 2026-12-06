@@ -62,6 +62,13 @@ export interface ArtReviewerProps {
   globalControlsTarget?: HTMLElement | null;
   /** Previous/next-student buttons under the ink rail. The host owns who counts as next. */
   studentNav?: { canPrev: boolean; canNext: boolean; onStep: (dir: -1 | 1) => void };
+  /**
+   * Open each file side by side with its reference counterpart (see
+   * ReviewItem.group) as soon as there is one. Owned by the host so it
+   * survives the remount per student; the rail's ◫ reports changes back.
+   */
+  referenceSideBySide?: boolean;
+  onReferenceSideBySideChange?: (on: boolean) => void;
   onPositionChange?: (itemIndex: number, frame: number) => void;
   /**
    * Fires on every change to the view: file, frame, zoom, pan, colour, the
@@ -136,6 +143,8 @@ export function ArtReviewer({
   headerSlot,
   globalControlsTarget,
   studentNav,
+  referenceSideBySide = false,
+  onReferenceSideBySideChange,
   onPositionChange,
   onStateChange,
   onItemsChanged,
@@ -566,6 +575,7 @@ export function ArtReviewer({
   }, [compareId, compareItem]);
 
   const toggleCompare = useCallback(() => {
+    if (compareId) onReferenceSideBySideChange?.(false);
     setCompareId((cur) => {
       if (cur) return null;
       // The file just looked at is the likeliest thing to hold this one up
@@ -574,7 +584,7 @@ export function ArtReviewer({
       const other = last ?? items[state.itemIndex + 1] ?? items[state.itemIndex - 1];
       return other?.id ?? null;
     });
-  }, [items, item?.id, state.itemIndex]);
+  }, [items, item?.id, state.itemIndex, compareId, onReferenceSideBySideChange]);
 
   const swapCompare = useCallback(() => {
     const index = compareItem ? items.indexOf(compareItem) : -1;
@@ -620,8 +630,19 @@ export function ArtReviewer({
 
   const sideBySideGroup = useCallback(() => {
     const target = counterpart(item);
-    setCompareId((cur) => (cur && cur === target?.id ? null : target?.id ?? null));
-  }, [counterpart, item]);
+    const open = !(compareId && compareId === target?.id);
+    onReferenceSideBySideChange?.(open && !!target);
+    setCompareId(open ? target?.id ?? null : null);
+  }, [counterpart, item, compareId, onReferenceSideBySideChange]);
+
+  // Side by side is a way of working through the class, not a per-student
+  // view: open it on every student as soon as their reference file arrives
+  // (it loads after the viewer mounts).
+  useEffect(() => {
+    if (!referenceSideBySide || !referenceName || compareId) return;
+    const target = counterpart(item);
+    if (target && target.id !== item?.id) setCompareId(target.id);
+  }, [referenceSideBySide, referenceName, compareId, counterpart, item]);
 
   const groupsControl = referenceName
     ? {
@@ -1582,7 +1603,17 @@ export function ArtReviewer({
       {/* The floor lives here, on the flex row, not on the stage inside it.
           On the inner box the flex algorithm never sees it: the row shrinks,
           the stage refuses, and it overflows across everything below. */}
-      <div style={{ display: "flex", gap: 8, flex: 1, minHeight: STAGE_MIN_HEIGHT }}>
+      {/* Older work reads left to right into newer work, so a reference file
+          in the compare pane takes the left side. */}
+      <div
+        style={{
+          display: "flex",
+          flexDirection: compareItem?.group && !item?.group ? "row-reverse" : "row",
+          gap: 8,
+          flex: 1,
+          minHeight: STAGE_MIN_HEIGHT,
+        }}
+      >
         <div
           ref={containerRef}
           onDragOver={(e) => {
