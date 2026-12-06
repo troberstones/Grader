@@ -92,17 +92,19 @@ export function GlobalControls({
   );
   const hasStats = !!session && (session.peers.length > 0 || session.rttMs !== null);
   const memory = <MemoryReadout autoBytes={autoCacheBytes} item={item} />;
-  const quality =
-    item?.kind === "video" ? (
-      <VideoQualityControl
-        item={item}
-        source={video.source}
-        quality={video.quality}
-        onQuality={video.onQuality}
-        sharpen={video.sharpen}
-        onSharpen={video.onSharpen}
-      />
-    ) : null;
+  // Always drawn, greyed out when the file on screen is not a video (or the
+  // next student is still loading). Coming and going with the file made the
+  // whole row jump sideways when stepping between students.
+  const quality = (
+    <VideoQualityControl
+      item={item?.kind === "video" ? item : null}
+      source={video.source}
+      quality={video.quality}
+      onQuality={video.onQuality}
+      sharpen={video.sharpen}
+      onSharpen={video.onSharpen}
+    />
+  );
 
   return (
     <div
@@ -226,6 +228,11 @@ function MemoryReadout({ autoBytes, item }: { autoBytes: number; item: ReviewIte
           ...label,
           color: pressure > 0.9 ? C.primary : C.faint,
           fontVariantNumeric: "tabular-nums",
+          // Room for "9999/9999 MB" whatever is cached, right-aligned, so
+          // the count growing from 63 to 1519 doesn't push the row about.
+          display: "inline-block",
+          minWidth: "12ch",
+          textAlign: "right",
         }}
       >
         {usedMb.toFixed(0)}/{limitMb.toFixed(0)} MB
@@ -273,53 +280,69 @@ function VideoQualityControl({
   sharpen,
   onSharpen,
 }: {
-  item: ReviewItem;
+  /** Null when the file on screen is not a video: drawn, but disabled. */
+  item: ReviewItem | null;
   source: FrameSource | null;
   quality: VideoQuality;
   onQuality: (q: VideoQuality) => void;
   sharpen: boolean;
   onSharpen: (on: boolean) => void;
 }) {
-  const native = Math.min(item.width, item.height);
-  const steps = QUALITY_STEPS.filter((h) => h < native);
-  const cached = source instanceof DecodedVideoSource ? source : null;
-  const streaming = source instanceof VideoElementSource;
+  const off = item === null;
+  const native = item ? Math.min(item.width, item.height) : Infinity;
+  const steps = item ? QUALITY_STEPS.filter((h) => h < native) : [];
+  const cached = !off && source instanceof DecodedVideoSource ? source : null;
+  const streaming = !off && source instanceof VideoElementSource;
 
   // A remembered step at or above this clip's own size means native here.
   const value = quality === "auto" ? "auto" : quality === "full" || quality >= native ? "full" : String(quality);
   const autoLabel = cached ? `Auto (${linesLabel(cached.cacheWidth, cached.cacheHeight)})` : "Auto";
+  // With no clip, the one option that matches the remembered choice, so the
+  // control still says what the next video will open at.
+  const offValue = typeof quality === "number" ? String(quality) : quality;
+  const offLabel = quality === "auto" ? "Auto" : quality === "full" ? "Full" : `${quality}p`;
 
   return (
     <span style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
       <select
-        value={value}
+        value={off ? offValue : value}
+        disabled={off}
         onChange={(e) => {
           const v = e.target.value;
           onQuality(v === "auto" || v === "full" ? v : Number(v));
         }}
         title={
-          cached
+          off
+            ? "Video resolution — applies when a video is open"
+            : cached
             ? `Cached at ${cached.cacheWidth}×${cached.cacheHeight} of ${item.width}×${item.height}.`
             : streaming
               ? `Streaming at ${item.width}×${item.height}.`
               : "Video resolution"
         }
-        style={{ ...selectStyle, padding: "1px 4px", fontSize: 10 }}
+        style={{ ...selectStyle, padding: "1px 4px", fontSize: 10, minWidth: 92, opacity: off ? 0.45 : 1 }}
       >
-        <option value="auto">{autoLabel}</option>
-        <option value="full">Full ({linesLabel(item.width, item.height)})</option>
-        {steps.map((h) => (
-          <option key={h} value={h}>
-            {h}p
-          </option>
-        ))}
+        {off ? (
+          <option value={offValue}>{offLabel}</option>
+        ) : (
+          <>
+            <option value="auto">{autoLabel}</option>
+            <option value="full">Full ({linesLabel(item.width, item.height)})</option>
+            {steps.map((h) => (
+              <option key={h} value={h}>
+                {h}p
+              </option>
+            ))}
+          </>
+        )}
       </select>
       <label
-        style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}
+        style={{ display: "flex", alignItems: "center", gap: 5, cursor: off ? "default" : "pointer", opacity: off ? 0.45 : 1 }}
         title="When paused, redraw the frame at the clip's full resolution even if the cache holds it smaller"
       >
         <input
           type="checkbox"
+          disabled={off}
           checked={sharpen}
           onChange={(e) => onSharpen(e.target.checked)}
           style={{ accentColor: C.primary }}
