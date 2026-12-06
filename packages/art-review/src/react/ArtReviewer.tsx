@@ -281,7 +281,7 @@ export function ArtReviewer({
     sent: number;
     tool: StrokeTool;
   } | null>(null);
-  const smoother = useRef(new Smoother(0.5));
+  const smoother = useRef(new Smoother(0.8));
   const lasersRef = useRef<{ x: number; y: number; color: number; at: number; client: string }[]>([]);
   const panStateRef = useRef<{ pane: PaneId; x: number; y: number; panX: number; panY: number } | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
@@ -1041,7 +1041,7 @@ export function ArtReviewer({
     }
 
     const points =
-      d.tool === "pen" || d.tool === "highlight" ? simplify(d.points, 0.0012) : d.points;
+      d.tool === "pen" || d.tool === "highlight" ? simplify(d.points, 0.0004) : d.points;
     const [frameIn, frameOut] = holdRange(pane.frame, pane.frameCount);
 
     const res = await pane.notes.commit({
