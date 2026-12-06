@@ -226,6 +226,46 @@ export function useViewer(opts: UseViewerOptions): ViewerApi {
     [sourceCtx, budget, invalidate],
   );
 
+  /**
+   * Give a clip that has just been opened the memory to hold all of itself.
+   *
+   * A video left a moment ago stays decoded so going back to it is instant,
+   * but two 1080p clips are ~4 GB together and the cache is usually 2 GB. The
+   * new clip used to get whatever was left — 18 frames of 240 — and, decoded
+   * once, never got the rest, so it played as a stutter. The clip on screen
+   * matters more than one that is not: off-screen videos give their frames up
+   * first. If it still cannot fit (both panes of a side-by-side holding big
+   * clips), it streams through <video>, which plays smoothly, rather than
+   * caching a fraction of itself.
+   */
+  const makeRoomFor = useCallback(
+    (target: ReviewItem, src: DecodedVideoSource, shown: Set<string>) => {
+      const ledger = sharedLedger();
+      const free = () => ledger.bytesLimit - ledger.bytesUsed;
+      if (src.bytesNeeded <= free()) return;
+      for (const [id, other] of [...sourcesRef.current]) {
+        if (src.bytesNeeded <= free()) break;
+        if (shown.has(id) || !(other instanceof DecodedVideoSource)) continue;
+        other.dispose();
+        sourcesRef.current.delete(id);
+        rendererRef.current?.purge(`frame:${id}:`);
+        rendererRef.current?.purge(`sharp:${id}:`);
+      }
+      if (src.bytesNeeded <= free()) return;
+      src.dispose();
+      const need = Math.ceil(src.bytesNeeded / (1024 * 1024));
+      const left = Math.max(0, Math.floor(free() / (1024 * 1024)));
+      const fb = new VideoElementSource(
+        target,
+        `streaming: needs ${need} MB to cache and ${left} MB is free with the other pane open — lower the resolution or raise the cache to cache both`,
+      );
+      fb.onChange(invalidate);
+      void fb.ready().catch(() => {});
+      sourcesRef.current.set(target.id, fb);
+    },
+    [invalidate],
+  );
+
   const source = item ? sourcesRef.current.get(item.id) ?? null : null;
 
   // A new quality means new cache dimensions, which a source fixes when it is
@@ -254,8 +294,13 @@ export function useViewer(opts: UseViewerOptions): ViewerApi {
     // An item we already know is broken gets no source — attempting to decode
     // it again would only produce a second, less informative error.
     if (!item || item.unavailable) return;
-    getSource(item);
-    if (compareItem && !compareItem.unavailable) getSource(compareItem);
+    const shown = new Set([item.id, compareItem?.id].filter((id): id is string => !!id));
+    for (const target of [item, compareItem]) {
+      if (!target || target.unavailable) continue;
+      const fresh = !sourcesRef.current.has(target.id);
+      const src = getSource(target);
+      if (fresh && src instanceof DecodedVideoSource) makeRoomFor(target, src, shown);
+    }
     invalidate();
 
     // Warm the next few items so navigation is instant — but only stills and
@@ -280,7 +325,7 @@ export function useViewer(opts: UseViewerOptions): ViewerApi {
         rendererRef.current?.purge(`layer:`);
       }
     }
-  }, [item, compareItem, state.itemIndex, getSource, budget.prefetchItems, invalidate]);
+  }, [item, compareItem, state.itemIndex, getSource, makeRoomFor, budget.prefetchItems, invalidate]);
 
   useEffect(() => {
     const map = sourcesRef.current;

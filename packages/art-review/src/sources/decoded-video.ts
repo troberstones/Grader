@@ -103,6 +103,11 @@ export class DecodedVideoSource implements FrameSource {
     this.fitsWholeClip = choice.fitsWholeClip;
   }
 
+  /** Bytes the whole clip takes in the cache at the chosen resolution. */
+  get bytesNeeded(): number {
+    return this.cacheWidth * this.cacheHeight * CHANNELS * this.frameCount;
+  }
+
   static get supported(): boolean {
     return (
       typeof globalThis !== "undefined" &&
