@@ -60,6 +60,13 @@ export interface ReviewItem {
   group?: string;
   /** Shown but not owned here: no Remove. Notes still save to the file itself. */
   readOnly?: boolean;
+  /**
+   * The uploaded file's own pixel size, when the host knows it. `width` and
+   * `height` above describe the review copy, which ingest caps (1920 wide for
+   * video), so a 4K render would otherwise read as 1080p.
+   */
+  sourceWidth?: number;
+  sourceHeight?: number;
 }
 
 /** A PSD layer, flattened into a list with depth for tree rendering. */

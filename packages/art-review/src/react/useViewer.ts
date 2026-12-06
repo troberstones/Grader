@@ -46,6 +46,8 @@ export interface ViewerApi {
   fallbackNotice: string | null;
   /** The item in the compare pane, or null when there is no such pane. */
   compareItem: ReviewItem | null;
+  /** The live source for a file, if one is open — e.g. to read its cache size. */
+  sourceOf: (id: string) => FrameSource | null;
   /** Resolution video is cached at. Changing it re-decodes open videos. */
   videoQuality: VideoQuality;
   setVideoQuality: (q: VideoQuality) => void;
@@ -868,6 +870,7 @@ export function useViewer(opts: UseViewerOptions): ViewerApi {
   }, [containerRef, overlayCanvasRef, invalidate]);
 
   return {
+    sourceOf: (id: string) => sourcesRef.current.get(id) ?? null,
     budget,
     state,
     item,

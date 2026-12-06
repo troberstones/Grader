@@ -430,6 +430,8 @@ interface InkRailProps {
   artwork?: { index: number; count: number; onStep: (dir: -1 | 1) => void };
   /** Step between students; the host decides who is skipped. Omitted → no buttons. */
   student?: { canPrev: boolean; canNext: boolean; onStep: (dir: -1 | 1) => void };
+  /** Reset zoom and pan to fit. Omitted → no button. */
+  onFrame?: () => void;
   /**
    * Flip between the work under review and reference work from another
    * group (an earlier assignment), or show the pair side by side. Omitted
@@ -479,6 +481,7 @@ export function InkRail({
   onClear,
   artwork,
   student,
+  onFrame,
   groups,
   narrow = false,
 }: InkRailProps) {
@@ -592,6 +595,18 @@ export function InkRail({
       </div>
 
       <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+      {onFrame && (
+        <>
+          <Rule />
+          <button
+            onClick={onFrame}
+            style={{ ...textButton(), width: "100%", padding: 0, fontSize: 11 }}
+            title="Frame — reset zoom and pan to fit  0"
+          >
+            Frame
+          </button>
+        </>
+      )}
       {artwork && (
         <>
           <Rule />

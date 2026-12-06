@@ -19,6 +19,7 @@ import {
 } from "../render/overlay";
 import { LayeredSource } from "../sources/layered";
 import { setStoredLinkView } from "../sources/playback-prefs";
+import { DecodedVideoSource } from "../sources/decoded-video";
 import { VideoElementSource } from "../sources/video-element";
 import type { ReviewChannel, ReviewDataAdapter } from "../adapter/types";
 import type { ReviewItem } from "../core/types";
@@ -27,7 +28,7 @@ import { GlobalControls } from "./components/GlobalControls";
 import { HelpSheet } from "./components/HelpSheet";
 import { InputLog, type InputEntry } from "./components/InputLog";
 import { LayerPanel } from "./components/LayerPanel";
-import { Playlist } from "./components/Playlist";
+import { Playlist, ResolutionTag } from "./components/Playlist";
 import { Timeline } from "./components/Timeline";
 import { InkRail, TransportBar, ViewBar, type ToolState } from "./components/Toolbar";
 import { readDroppedFiles, readPastedFiles } from "./dropFiles";
@@ -643,6 +644,12 @@ export function ArtReviewer({
     const target = counterpart(item);
     if (target && target.id !== item?.id) setCompareId(target.id);
   }, [referenceSideBySide, referenceName, compareId, counterpart, item]);
+
+  /** The size a file is held at right now: the frame cache's for a decoded video. */
+  const loadedSize = (it: ReviewItem | null | undefined) => {
+    const src = it ? viewer.sourceOf(it.id) : null;
+    return src instanceof DecodedVideoSource ? { width: src.cacheWidth, height: src.cacheHeight } : null;
+  };
 
   const groupsControl = referenceName
     ? {
@@ -1302,6 +1309,19 @@ export function ArtReviewer({
     [dispatch, viewer],
   );
 
+  /**
+   * Frame: put the picture back to fit, centred, in both panes. A compare pane
+   * with a view of its own is reset too — "where did it go" is about whatever
+   * is on screen, not just the left pane. Flips and rotation are left alone:
+   * they are checks someone chose, not a framing that wandered off.
+   */
+  const frameView = useCallback(() => {
+    setZoom("fit");
+    if (compareItem && !state.linkView) {
+      dispatch({ a: "viewOf", item: compareItem.id, zoom: 1, panX: 0, panY: 0, fit: "fit" });
+    }
+  }, [setZoom, compareItem, state.linkView, dispatch]);
+
   const jumpAnnotation = useCallback(
     (dir: -1 | 1) => {
       const target =
@@ -1567,6 +1587,7 @@ export function ArtReviewer({
           onSelect={(i) => dispatch({ a: "goto", item: i })}
           onAdd={adapter.addItems ? handleAddFiles : undefined}
           onRemove={adapter.removeItem ? handleRemoveItem : undefined}
+          loaded={loadedSize(item)}
         />
         <button
           onClick={toggleCompare}
@@ -1643,7 +1664,12 @@ export function ArtReviewer({
             style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
           />
           {allLayersHidden && <Checkerboard />}
-          {compareItem && item && <PaneLabel>{item.label}</PaneLabel>}
+          {compareItem && item && (
+            <PaneLabel>
+              {item.label}
+              <ResolutionTag item={item} loaded={loadedSize(item)} style={{ marginLeft: 8, color: "rgba(255,255,255,0.6)" }} />
+            </PaneLabel>
+          )}
           {adapter.addItems && stageDragOver && (
             <div
               style={{
@@ -1829,6 +1855,11 @@ export function ArtReviewer({
                   ),
                 )}
               </select>
+              <ResolutionTag
+                item={compareItem}
+                loaded={loadedSize(compareItem)}
+                style={{ background: "rgba(0,0,0,0.6)", borderRadius: 4, padding: "3px 6px", color: "rgba(255,255,255,0.7)" }}
+              />
               <button
                 onClick={swapCompare}
                 disabled={!canControl}
@@ -1838,7 +1869,12 @@ export function ArtReviewer({
                 ⇄
               </button>
               <button
-                onClick={() => setCompareId(null)}
+                onClick={() => {
+                  // Closing by hand also ends side by side for the students
+                  // after this one; otherwise it would reopen straight away.
+                  onReferenceSideBySideChange?.(false);
+                  setCompareId(null);
+                }}
                 style={{ ...iconButton(), background: C.high, flexShrink: 0 }}
                 title="Close compare  C"
               >
@@ -1964,6 +2000,7 @@ export function ArtReviewer({
             dispatch({ a: "goto", item: Math.max(0, Math.min(items.length - 1, state.itemIndex + d)) }),
         }}
         student={studentNav}
+        onFrame={frameView}
         groups={groupsControl}
         narrow={tier === "narrow"}
       />}

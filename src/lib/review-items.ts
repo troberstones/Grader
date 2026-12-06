@@ -1,5 +1,7 @@
+import path from "path";
 import { asc, eq } from "drizzle-orm";
 import type { ReviewItem } from "@grader/art-review";
+import { probe } from "@grader/art-review/server";
 
 import { db } from "@/db";
 import { reviewMedia, submissions } from "@/db/schema";
@@ -15,6 +17,24 @@ import { reviewMedia, submissions } from "@/db/schema";
  * `feedbackToken`, when given, is appended to every media URL so the media
  * routes can authorize a link holder who has no session.
  */
+/**
+ * The uploaded file's own size, read once per submission and remembered for
+ * the life of the process — a submission's file never changes in place (a
+ * re-upload is a new submission). A file ffprobe can't read (a PSD, say)
+ * simply has no original size to show.
+ */
+const sourceSizes = new Map<number, Promise<{ width: number; height: number } | null>>();
+function sourceSize(sub: typeof submissions.$inferSelect) {
+  let hit = sourceSizes.get(sub.id);
+  if (!hit) {
+    hit = probe(path.resolve(process.cwd(), sub.filePath))
+      .then((p) => (p.width > 0 && p.height > 0 ? { width: p.width, height: p.height } : null))
+      .catch(() => null);
+    sourceSizes.set(sub.id, hit);
+  }
+  return hit;
+}
+
 export async function buildReviewItems(
   subs: (typeof submissions.$inferSelect)[],
   feedbackToken?: string,
@@ -74,9 +94,12 @@ export async function buildReviewItems(
       ? frames.map((f) => `/api/review/media/${f.id}${q}`)
       : undefined;
 
+    const source = await sourceSize(sub);
     items.push({
       id: `sub:${sub.id}`,
       label: sub.fileName,
+      sourceWidth: source?.width,
+      sourceHeight: source?.height,
       kind: failed ? "still" : kind,
       mime: primary?.mime ?? sub.fileType,
       url,

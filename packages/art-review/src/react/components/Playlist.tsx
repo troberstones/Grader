@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, type CSSProperties } from "react";
 import type { ReviewItem } from "../../core/types";
 import { iconButton, select as selectStyle, textButton } from "../styles";
 
@@ -13,6 +13,8 @@ interface PlaylistProps {
   onAdd?: (files: File[]) => void;
   /** Omit to hide the "✕" control. */
   onRemove?: (itemId: string) => void;
+  /** Size the viewer holds the current file at, for the resolution tag. */
+  loaded?: { width: number; height: number } | null;
   /** An add/remove is in flight — disables everything so a second click can't race it. */
   busy?: boolean;
   /** Narrower file menu and an icon-only Add, for a reviewer short of width. */
@@ -28,7 +30,7 @@ const KIND_LABEL: Record<ReviewItem["kind"], string> = {
 };
 
 /** Compact file switcher: dropdown + prev/next, plus optional add/remove. */
-export function Playlist({ items, index, disabled, onSelect, onAdd, onRemove, busy, compact = false }: PlaylistProps) {
+export function Playlist({ items, index, disabled, onSelect, onAdd, onRemove, busy, compact = false, loaded }: PlaylistProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const current = items[index];
   const dim = disabled || busy;
@@ -62,6 +64,7 @@ export function Playlist({ items, index, disabled, onSelect, onAdd, onRemove, bu
               </option>
             ))}
           </select>
+          {current && <ResolutionTag item={current} loaded={loaded} style={{ marginLeft: 2 }} />}
           <button
             onClick={() => onSelect(Math.min(items.length - 1, index + 1))}
             disabled={dim || index === items.length - 1}
@@ -110,5 +113,42 @@ export function Playlist({ items, index, disabled, onSelect, onAdd, onRemove, bu
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * "original (loaded)" beside a file name: the size the student rendered at,
+ * then the size actually held for review — the proxy, or the frame cache at
+ * the chosen video resolution. Dimmed: a reference, not a control.
+ */
+export function ResolutionTag({
+  item,
+  loaded,
+  style,
+}: {
+  item: ReviewItem;
+  /** What the viewer holds now; defaults to the review copy's size. */
+  loaded?: { width: number; height: number } | null;
+  style?: CSSProperties;
+}) {
+  if (item.unavailable || !item.width || !item.height) return null;
+  const ow = item.sourceWidth ?? item.width;
+  const oh = item.sourceHeight ?? item.height;
+  const lw = loaded?.width ?? item.width;
+  const lh = loaded?.height ?? item.height;
+  return (
+    <span
+      title={`Original ${ow} × ${oh} px · loaded at ${lw} × ${lh} px`}
+      style={{
+        fontSize: 10,
+        color: "#8a8786",
+        fontVariantNumeric: "tabular-nums",
+        whiteSpace: "nowrap",
+        flexShrink: 0,
+        ...style,
+      }}
+    >
+      {ow}×{oh} ({lw}×{lh})
+    </span>
   );
 }
