@@ -70,6 +70,13 @@ export class GLRenderer {
   private vao: WebGLVertexArrayObject | null = null;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private textures = new Map<string, CachedTexture>();
+  /**
+   * The key last uploaded from each <video> element, so a draw that lands on a
+   * frame the element never presented can borrow the picture still on screen.
+   * A key rather than the texture: eviction and context loss then clean it up
+   * for free, since a key with no texture behind it is simply a miss.
+   */
+  private lastVideoKey = new WeakMap<HTMLVideoElement, string>();
   private lutTexture: WebGLTexture | null = null;
   private clock = 0;
   private lostHandler: (() => void) | null = null;
@@ -327,10 +334,19 @@ export class GLRenderer {
     }
     // Mid-seek, or before the first frame lands, the element has no current
     // picture, and Chrome uploads that as black. Keep whatever texture this key
-    // already holds; with none, draw nothing rather than a black flash.
+    // already holds.
+    //
+    // With none under this key, fall back to the element's last upload. While
+    // scrubbing, one seek lands and the next queued one starts before the
+    // render loop runs, so the draw asks for the frame that just landed under
+    // a key that was never filled — and drawing nothing there cleared the
+    // stage to black for a frame, every seek. Only the streaming path does
+    // this (a clip too large to cache, e.g. Full on a long 1080p render),
+    // which is why lower resolutions never flashed.
     if (src.type === "video" && (src.video.seeking || src.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)) {
-      if (existing) existing.lastUsed = ++this.clock;
-      return existing?.tex ?? null;
+      const held = existing ?? this.textures.get(this.lastVideoKey.get(src.video) ?? "");
+      if (held) held.lastUsed = ++this.clock;
+      return held?.tex ?? null;
     }
 
     const tex = existing?.tex ?? gl.createTexture();
@@ -384,6 +400,7 @@ export class GLRenderer {
       lastUsed: ++this.clock,
     });
     this.textureBytes += bytes;
+    if (src.type === "video") this.lastVideoKey.set(src.video, key);
     this.evictTextures();
     return tex;
   }
