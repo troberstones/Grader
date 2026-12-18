@@ -191,6 +191,27 @@ mode sends to your own account (`FEEDBACK_EMAIL_STUDENTS` unset), and the
 progress list shows the provider's error for any failure. Close this item once
 one real feedback email has arrived from the server.
 
+## 8. Recorded critiques are merged but not set up or tried
+
+Merged into `main` on 2026-12-18. Type check, lint and build passed; the UI has
+not been tried in a browser, and the worker has never run against a live grader.
+Design and install steps: `docs/critique-audio-grading.md` (*Phase 1: what was
+built*). The worker is `grader_worker.py`, now on AudioTranscriber's `main`, so
+ignore that document's "branch `grader-worker` until it's merged".
+
+To do:
+
+- [ ] Run `npm run db:migrate` locally (adds `0017_critique_sessions`).
+- [ ] Deploy grader, and check that the migration runs there.
+- [ ] Set up the transcribing machine: AudioTranscriber setup
+      (`setup-linux.sh` on the VM), a token from `npm run worker -- add <name>`,
+      `config.yaml` with that token and `hf_token`, Ollama with the model, then
+      `grader_worker.py --check`.
+- [ ] Upload one real recording and follow it through to saved feedback.
+- [ ] Fix the failing test in `src/actions/feedback.test.ts` ("issues a link
+      ... until the end of term"). It failed on `main` before this merge too;
+      the cause has not been looked into (possibly date-dependent).
+
 ---
 
 ## Note
