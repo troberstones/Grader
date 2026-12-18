@@ -1,0 +1,28 @@
+# The co-located inference worker: transcribes critique recordings and runs
+# the local model on this VM's GPU. See docs/critique-audio-grading.md
+# "Where the work runs". It's AudioTranscriber's grader_worker.py, from its
+# own checkout at /work/cnh5/AudioTranscriber (set up with setup-linux.sh);
+# its config.yaml holds grader.url, grader.worker_token (from
+# `npm run worker -- add vm-5090`) and the Hugging Face token.
+#
+# scripts/deploy-remote.sh installs and enables this only when that checkout
+# exists. Same linger requirement as grader.service.
+[Unit]
+Description=Grader inference worker (AudioTranscriber)
+After=network-online.target grader.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/work/cnh5/AudioTranscriber
+# LD_LIBRARY_PATH for the pip-installed cuBLAS/cuDNN, written by setup-linux.sh.
+EnvironmentFile=-/work/cnh5/AudioTranscriber/worker.env
+ExecStart=/work/cnh5/AudioTranscriber/venv/bin/python grader_worker.py
+Restart=on-failure
+RestartSec=30
+# Finishing a transcription can take a minute after SIGTERM; the worker hands
+# its lease back if it can't.
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

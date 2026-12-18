@@ -7,6 +7,8 @@ import { SUBMISSIONS_DIR, THUMBNAILS_DIR, SUPPORTED_EXTENSIONS, classifyMediaTyp
 // submissions/thumbnails below). Kept as a local literal rather than an
 // import so this file's only reason to change stays "storage layout".
 const REVIEW_DIR = "storage/review";
+// Mirrors CRITIQUE_AUDIO_DIR in src/lib/inference/critique-audio.ts.
+const CRITIQUE_AUDIO_DIR = "storage/critique-audio";
 
 export function getSubmissionDir(assignmentId: number, studentId: number): string {
   return path.join(process.cwd(), SUBMISSIONS_DIR, String(assignmentId), String(studentId));
@@ -18,7 +20,8 @@ export function getThumbnailDir(assignmentId: number, studentId: number): string
 
 /**
  * Removes every on-disk file for an assignment: original submissions,
- * thumbnails, and art-review derivatives (proxies/posters/composites), all of
+ * thumbnails, art-review derivatives (proxies/posters/composites), and
+ * critique recordings, all of
  * which are laid out as `<root>/{assignmentId}/...`. Called after the DB rows
  * for that assignment are already gone (deleteAssignment / deleteCourse in
  * src/actions), so a failure here never leaves the database and disk
@@ -30,6 +33,7 @@ export async function removeAssignmentStorage(assignmentId: number): Promise<voi
     path.join(process.cwd(), SUBMISSIONS_DIR, String(assignmentId)),
     path.join(process.cwd(), THUMBNAILS_DIR, String(assignmentId)),
     path.join(process.cwd(), REVIEW_DIR, String(assignmentId)),
+    path.join(process.cwd(), CRITIQUE_AUDIO_DIR, String(assignmentId)),
   ];
   for (const dir of dirs) {
     try {

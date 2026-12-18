@@ -26,12 +26,15 @@
     "review:import-sequence": "node scripts/import-sequence.mjs",
     "roster:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-roster.mjs",
     "storage:sweep": "node scripts/sweep-orphans.mjs",
+    "critique:purge": "node scripts/purge-critique-audio.mjs",
+    "worker": "node scripts/inference-worker.mjs",
     "test:rubric": "./scripts/build-rubric-test.sh && node --test test/rubric.test.cjs",
     "test:migrations": "node --test test/migrations.test.mjs",
     "test:sweep": "node --test test/sweep-orphans.test.mjs",
     "test:backup": "node --test test/backup.test.mjs",
+    "test:purge": "node --test test/purge-critique-audio.test.mjs",
     "test:auth": "vitest run",
-    "test": "npm run test:rubric && npm run test:migrations && npm run test:sweep && npm run test:backup && npm run review:test && npm run test:auth"
+    "test": "npm run test:rubric && npm run test:migrations && npm run test:sweep && npm run test:backup && npm run test:purge && npm run review:test && npm run test:auth"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

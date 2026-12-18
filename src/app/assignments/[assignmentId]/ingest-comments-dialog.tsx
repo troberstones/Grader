@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { MessageSquareText, Copy, FileJson } from "lucide-react";
+import { MessageSquareText, Copy, FileJson, FileAudio, Bot } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,14 +25,17 @@ import {
   type MatchedSegment,
   type RosterEntry,
 } from "@/lib/feedback/comment-ingest";
+import { CritiqueTranscriptFlow, StatusBadge } from "./critique-transcript-flow";
 
 type Row = MatchedSegment & { include: boolean };
 
 /**
- * Turns a critique transcript into per-student written feedback: copy a
- * prompt (with the roster baked in) into an LLM along with the transcript,
- * then paste or upload the JSON it returns, confirm the matches, and apply.
- * See src/lib/feedback/comment-ingest.ts.
+ * Turns a critique transcript into per-student written feedback, one of two
+ * ways: locally, from an uploaded recording or AudioTranscriber's .json
+ * (CritiqueTranscriptFlow — see docs/critique-audio-grading.md), or by copying a prompt (with the roster
+ * baked in) into a chat assistant along with the transcript, then pasting or
+ * uploading the JSON it returns, confirming the matches, and applying. See
+ * src/lib/feedback/comment-ingest.ts.
  */
 export function IngestCommentsDialog({
   assignmentId,
@@ -46,6 +49,7 @@ export function IngestCommentsDialog({
   const { updateStudentGrade } = useGrading();
   const fileRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  const [source, setSource] = useState<"transcript" | "assistant" | null>(null);
   const [roster, setRoster] = useState<RosterEntry[] | null>(null);
   const [json, setJson] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -62,6 +66,12 @@ export function IngestCommentsDialog({
   function reset() {
     setJson("");
     setRows(null);
+  }
+
+  function close() {
+    setOpen(false);
+    setSource(null);
+    reset();
   }
 
   function copyPrompt() {
@@ -104,8 +114,7 @@ export function IngestCommentsDialog({
       }
       for (const { studentId, grade } of result.grades) updateStudentGrade(studentId, grade);
       toast.success(`Feedback added for ${result.grades.length} student${result.grades.length === 1 ? "" : "s"}.`);
-      setOpen(false);
-      reset();
+      close();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Import failed.");
     } finally {
@@ -114,12 +123,12 @@ export function IngestCommentsDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>
         <MessageSquareText className="mr-2 h-4 w-4" />
         Ingest comments
       </DialogTrigger>
-      <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className={`${source === "transcript" ? "sm:max-w-4xl" : "sm:max-w-3xl"} max-h-[90vh] overflow-y-auto`}>
         <DialogHeader>
           <DialogTitle>Ingest critique comments</DialogTitle>
           <DialogDescription>
@@ -127,7 +136,25 @@ export function IngestCommentsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {!rows ? (
+        {source === null ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SourceChoice
+              icon={<FileAudio className="h-4 w-4" />}
+              title="From a recording or transcript"
+              onClick={() => setSource("transcript")}
+              disabled={!roster}
+            >
+              Upload the critique recording (or AudioTranscriber&apos;s .json). It&apos;s transcribed on a BYU
+              machine, you confirm who was critiqued when, and feedback is drafted by the local model.
+            </SourceChoice>
+            <SourceChoice icon={<Bot className="h-4 w-4" />} title="Via a chat assistant" onClick={() => setSource("assistant")}>
+              Copy a prompt with the roster into a chat assistant along with your transcript, and paste back the JSON it
+              answers with. The roster and critique go to that assistant.
+            </SourceChoice>
+          </div>
+        ) : source === "transcript" ? (
+          roster && <CritiqueTranscriptFlow assignmentId={assignmentId} roster={roster} onBack={() => setSource(null)} onDone={close} />
+        ) : !rows ? (
           <div className="space-y-5">
             <section className="space-y-2">
               <p className="text-sm font-medium">1. Copy the matching prompt</p>
@@ -248,7 +275,15 @@ export function IngestCommentsDialog({
           </div>
         )}
 
-        {rows && (
+        {source === "assistant" && !rows && (
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSource(null)}>
+              Back
+            </Button>
+          </DialogFooter>
+        )}
+
+        {source === "assistant" && rows && (
           <DialogFooter>
             <Button variant="outline" onClick={reset} disabled={applying}>
               Back
@@ -263,12 +298,31 @@ export function IngestCommentsDialog({
   );
 }
 
-function StatusBadge({ status }: { status: "exact" | "probable" | "unmatched" }) {
-  const cls =
-    status === "exact"
-      ? "bg-emerald-500/10 text-emerald-600"
-      : status === "probable"
-        ? "bg-amber-500/10 text-amber-600"
-        : "bg-destructive/10 text-destructive";
-  return <span className={`rounded px-1.5 py-0.5 text-xs ${cls}`}>{status}</span>;
+function SourceChoice({
+  icon,
+  title,
+  onClick,
+  disabled,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="rounded-lg border border-border p-4 text-left space-y-1.5 hover:bg-secondary/50 disabled:opacity-50"
+    >
+      <span className="flex items-center gap-2 text-sm font-medium">
+        {icon}
+        {title}
+      </span>
+      <span className="block text-xs text-muted-foreground leading-relaxed">{children}</span>
+    </button>
+  );
 }

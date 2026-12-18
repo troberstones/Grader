@@ -1,7 +1,18 @@
 import { beforeEach, vi } from "vitest";
 
 import { db } from "@/db";
-import { auditLog, feedbackLinks, feedbackSends, invites, sessions, uploadLinks, users } from "@/db/schema";
+import {
+  auditLog,
+  critiqueSessions,
+  feedbackLinks,
+  feedbackSends,
+  inferenceJobs,
+  inferenceWorkers,
+  invites,
+  sessions,
+  uploadLinks,
+  users,
+} from "@/db/schema";
 import { SESSION_COOKIE } from "@/lib/auth/session";
 
 vi.mock("next/navigation", () => ({
@@ -82,5 +93,9 @@ beforeEach(async () => {
   await db.delete(feedbackSends);
   await db.delete(feedbackLinks);
   await db.delete(uploadLinks);
+  // created_by → users; transcripts go with their sessions.
+  await db.delete(inferenceJobs);
+  await db.delete(critiqueSessions);
+  await db.delete(inferenceWorkers);
   await db.delete(users);
 });

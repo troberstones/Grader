@@ -497,6 +497,35 @@ while still bounding a client that trickles a body forever; `headersTimeout`
 stays short so a connection that never finishes sending headers can't hold
 a slot.
 
+## Inference workers & critique audio
+
+Recorded critiques (docs/critique-audio-grading.md) are transcribed, and
+feedback drafted, by **inference workers**. A worker is AudioTranscriber's
+`grader_worker.py`, which pulls jobs over `/api/inference/*` with a bearer
+token. Run these on the grader host:
+
+```
+npm run worker -- add vm-5090       # prints the token once; goes in the worker's config.yaml
+npm run worker -- list              # last heartbeat, health, what each can run
+npm run worker -- revoke vm-5090    # token stops working; its leased jobs go back in the queue
+```
+
+- **Co-located worker:** `grader-worker.service` (user unit). `deploy-remote.sh`
+  installs and restarts it only once `/work/cnh5/AudioTranscriber/venv` and
+  `grader_worker.py` exist. Logs: `journalctl --user -u grader-worker`. An
+  unhealthy self-test (bad driver, CTranslate2 without Blackwell kernels)
+  shows in `npm run worker -- list` and on the upload screen. Such a worker
+  takes no jobs.
+- **Remote worker** (a Mac): same script, `grader.url` set to the public
+  URL, its own token. It needs no inbound port.
+- **Retention sweep:** `grader-critique-purge.timer`, daily at 03:00.
+  - `npm run critique:purge -- --dry-run` lists what it would delete.
+  - Each deletion is a `critique.audio_purge` row in `audit_log`, with
+    actor `system:critique-retention`.
+- `storage/critique-audio/` is **not backed up**, on purpose: when audio is
+  deleted, it should be gone for good. Transcripts are in the database and
+  are backed up with it.
+
 ## Certificates
 
 `scripts/make-cert.sh` generates the self-signed certificate `server.mjs`

@@ -15,6 +15,8 @@ import { TrackActiveCourse } from "./track-active-course";
 import { CopyCourseDialog } from "./copy-course-dialog";
 import { SendFeedbackDialog } from "@/components/feedback/send-feedback-dialog";
 import { DuplicateAssignmentButton } from "@/components/assignments/duplicate-assignment-button";
+import { getMyCourseRole } from "@/actions/course-members";
+import { CritiqueSettings } from "./critique-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -24,10 +26,11 @@ export default async function CourseDetailPage({
   params: Promise<{ courseId: string }>;
 }) {
   const { courseId } = await params;
-  const [course, studentCount, assignments] = await Promise.all([
+  const [course, studentCount, assignments, role] = await Promise.all([
     getCourse(Number(courseId)),
     getEnrollmentCount(Number(courseId)),
     getAssignmentsForCourse(Number(courseId)),
+    getMyCourseRole(Number(courseId)),
   ]);
   if (!course) notFound();
 
@@ -132,6 +135,14 @@ export default async function CourseDetailPage({
           </div>
         )}
       </div>
+
+      {(role === "owner" || role === "instructor") && (
+        <CritiqueSettings
+          courseId={course.id}
+          retentionDays={course.critiqueAudioRetentionDays}
+          vocabulary={course.critiqueVocabulary ?? ""}
+        />
+      )}
     </PageContainer>
   );
 }

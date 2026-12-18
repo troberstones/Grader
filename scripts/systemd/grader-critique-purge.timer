@@ -1,0 +1,14 @@
+[Unit]
+Description=Run grader-critique-purge.service daily
+
+# A --user timer: needs `loginctl enable-linger cnh5`, like grader-backup.timer.
+# Runs before the 03:30 backup, so a deleted recording isn't in that night's
+# database snapshot as anything but "purged".
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

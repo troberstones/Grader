@@ -1,0 +1,13 @@
+# Installed by scripts/deploy-remote.sh into ~/.config/systemd/user/, next to
+# grader-backup.service. Deletes critique audio whose retention has passed —
+# see scripts/purge-critique-audio.mjs and docs/critique-audio-grading.md
+# "Privacy and policy". Same linger requirement as the backup timer.
+[Unit]
+Description=Grader critique audio retention sweep
+
+[Service]
+Type=oneshot
+WorkingDirectory=/work/cnh5/grader
+Environment=PATH=/work/cnh5/.nvm/versions/node/v22.23.2/bin:/usr/bin:/bin
+Environment=DB_PATH=/work/cnh5/grader/storage/grader.db
+ExecStart=/work/cnh5/.nvm/versions/node/v22.23.2/bin/node scripts/purge-critique-audio.mjs
